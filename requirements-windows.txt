@@ -1,3 +1,7 @@
-Pillow==10.3.0
-numpy==1.26.4
-tkinter==0.1.0
+# Core dependencies
+Pillow==10.3.0          # Image processing
+numpy==1.26.4           # Array operations
+
+# Optional dependencies
+requests==2.31.0        # Weather API (Screen 2)
+docker==7.0.0           # Docker monitoring (Screen 3)

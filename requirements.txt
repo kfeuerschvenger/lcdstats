@@ -1,4 +1,9 @@
-Pillow==10.3.0
-numpy==1.26.4
-python-periphery==2.4.1
-spidev==3.6
+# Core dependencies
+Pillow==10.3.0          # Image processing
+numpy==1.26.4           # Array operations
+python-periphery==2.4.1 # GPIO control (updated package name)
+spidev==3.6             # SPI communication
+
+# Optional dependencies
+requests==2.31.0        # Weather API (Screen 2)
+docker==7.0.0           # Docker monitoring (Screen 3)

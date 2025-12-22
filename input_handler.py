@@ -1,9 +1,16 @@
+"""
+Input handler for button presses.
+"""
 import time
+from config.config import app, hardware
+from logger import get_logger
+
+logger = get_logger('InputHandler')
+
 
 class InputHandler:
-    LONG_PRESS_THRESHOLD = 3  # seconds
-    BUTTON_PIN = 18 # GPIO pin number for the button (BCM numbering)
-
+    """Handles button input for both GPIO and keyboard."""
+    
     def __init__(self, is_raspberry: bool = True, use_gpio: bool = True) -> None:
         """
         Initialize the InputHandler.
@@ -13,26 +20,45 @@ class InputHandler:
             use_gpio: Whether to use GPIO (False for ESP32 WiFi mode)
         """
         self.is_raspberry = is_raspberry
-        self.use_gpio = use_gpio  # Only use GPIO for native LCD mode
+        self.use_gpio = use_gpio
+        
+        # Button state tracking
         self._short_press_detected = False
         self._long_press_detected = False
         self._long_press_handled = False
         self._pressed_time = None
         self._is_pressed = False
+        
+        # Hardware references
         self._gpio_button = None
         self._window = None
 
-        # Only initialize GPIO if we're in native Raspberry Pi mode with GPIO
+        # Initialize GPIO if needed
         if self.is_raspberry and self.use_gpio:
-            try:
-                from periphery import GPIO
-                self._gpio_button = GPIO("/dev/gpiochip0", self.BUTTON_PIN, "in", bias="pull_up")
-                print("GPIO initialized for button input")
-            except Exception as e:
-                print(f"GPIO initialization failed: {e}")
-                print("  Continuing without GPIO (button input disabled)")
-                self._gpio_button = None
-                self.use_gpio = False
+            self._init_gpio()
+        else:
+            logger.info("GPIO disabled (simulation mode or ESP32 WiFi)")
+
+    def _init_gpio(self) -> None:
+        """Initialize GPIO for button input."""
+        try:
+            from periphery import GPIO
+            self._gpio_button = GPIO(
+                "/dev/gpiochip0", 
+                hardware.BUTTON_PIN, 
+                "in", 
+                bias="pull_up"
+            )
+            logger.info(f"GPIO initialized successfully (pin {hardware.BUTTON_PIN})")
+        except ImportError:
+            logger.error("periphery module not found - GPIO disabled")
+            self._gpio_button = None
+            self.use_gpio = False
+        except Exception as e:
+            logger.error(f"GPIO initialization failed: {e}")
+            logger.warning("Continuing without GPIO (button input disabled)")
+            self._gpio_button = None
+            self.use_gpio = False
 
     def register_keybinding(self, window) -> None:
         """Register keybinding for space key press and release events."""
@@ -40,6 +66,7 @@ class InputHandler:
             self._window = window
             self._window.bind("<KeyPress-space>", self._on_key_press)
             self._window.bind("<KeyRelease-space>", self._on_key_release)
+            logger.info("Keyboard bindings registered (Spacebar = button)")
 
     def _on_key_press(self, event) -> None:
         """Handle key press event."""
@@ -47,6 +74,7 @@ class InputHandler:
             self._pressed_time = time.time()
             self._is_pressed = True
             self._long_press_handled = False
+            logger.debug("Button press detected (keyboard)")
 
     def _on_key_release(self, event) -> None:
         """Handle key release event."""
@@ -55,17 +83,18 @@ class InputHandler:
             self._is_pressed = False
             self._pressed_time = None
 
-            if press_duration >= self.LONG_PRESS_THRESHOLD:
+            if press_duration >= app.LONG_PRESS_THRESHOLD:
                 if not self._long_press_handled:
                     self._long_press_detected = True
+                    logger.info(f"Long press detected ({press_duration:.1f}s)")
             else:
                 self._short_press_detected = True
+                logger.debug(f"Short press detected ({press_duration:.2f}s)")
 
             self._long_press_handled = False
 
     def update(self) -> None:
         """Update the button state and check for long/short press."""
-
         if not self._is_pressed:
             self._pressed_time = None
             self._long_press_handled = False
@@ -82,9 +111,13 @@ class InputHandler:
                 if self._pressed_time is None:
                     self._pressed_time = time.time()
                     self._long_press_handled = False
-                elif not self._long_press_handled and time.time() - self._pressed_time >= self.LONG_PRESS_THRESHOLD:
-                    self._long_press_detected = True
-                    self._long_press_handled = True
+                    logger.debug("Button press detected (GPIO)")
+                elif not self._long_press_handled:
+                    duration = time.time() - self._pressed_time
+                    if duration >= app.LONG_PRESS_THRESHOLD:
+                        self._long_press_detected = True
+                        self._long_press_handled = True
+                        logger.info(f"Long press detected ({duration:.1f}s)")
             elif self._pressed_time is not None:
                 self._handle_press_release()
                 self._pressed_time = None
@@ -92,13 +125,15 @@ class InputHandler:
     def _handle_press_release(self) -> None:
         """Handle the button press and release event."""
         press_duration = time.time() - (self._pressed_time or 0)
-        if press_duration >= self.LONG_PRESS_THRESHOLD:
+        if press_duration >= app.LONG_PRESS_THRESHOLD:
             if not self._long_press_handled:
                 self._long_press_detected = True
                 self._long_press_handled = True
+                logger.info(f"Long press detected ({press_duration:.1f}s)")
         else:
             if not self._long_press_handled:
                 self._short_press_detected = True
+                logger.debug(f"Short press detected ({press_duration:.2f}s)")
 
     def was_button_pressed(self) -> bool:
         """Check if the button was pressed."""
@@ -123,9 +158,10 @@ class InputHandler:
         return self._is_pressed
 
     def reset_press_state(self) -> None:
-        """Reset the all button press states."""
+        """Reset all button press states."""
         self._pressed_time = None
         self._short_press_detected = False
         self._long_press_detected = False
         self._long_press_handled = False
         self._is_pressed = False
+        logger.debug("Button press state reset")

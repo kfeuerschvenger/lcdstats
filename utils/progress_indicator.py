@@ -1,5 +1,13 @@
+"""
+Progress indicator for long press visualization.
+"""
 from PIL import Image, ImageDraw
 from typing import Optional
+from config.config import visual
+from logger import get_logger
+
+logger = get_logger('ProgressIndicator')
+
 
 class ProgressIndicator:
     """A class to draw a circular progress indicator with a glow effect and dynamic border color."""
@@ -14,18 +22,20 @@ class ProgressIndicator:
 
     def __init__(self, config: Optional[dict] = None) -> None:
         """Initialize the ProgressIndicator with default or custom configuration."""
+        # Use centralized config as defaults
         self.config = {
-            'outer_radius': 12,
-            'inner_radius': 8,
-            'margin': 10,
-            'outline_width': 2,
-            'glow_steps': 3,
-            'bg_color': (30, 30, 30, 100),
-            'start_color': (255, 0, 0),      # Red
-            'end_color': (0, 255, 0),        # Green
+            'outer_radius': visual.PROGRESS_OUTER_RADIUS,
+            'inner_radius': visual.PROGRESS_INNER_RADIUS,
+            'margin': visual.PROGRESS_MARGIN,
+            'outline_width': visual.PROGRESS_OUTLINE_WIDTH,
+            'glow_steps': visual.PROGRESS_GLOW_STEPS,
+            'bg_color': visual.PROGRESS_BG_COLOR,
+            'start_color': visual.PROGRESS_START_COLOR,
+            'end_color': visual.PROGRESS_END_COLOR,
             'dynamic_border': True,
             **(config or {})
         }
+        logger.debug("ProgressIndicator initialized with custom config" if config else "ProgressIndicator initialized")
 
     def draw(self, base_image: Image.Image, elapsed_time: float, max_time: float) -> None:
         """Draw the progress indicator on the base image."""
@@ -49,9 +59,10 @@ class ProgressIndicator:
         self._draw_border(draw, x, y, progress)
 
         base_image.alpha_composite(overlay)
+        logger.debug(f"Progress indicator drawn: {progress * 100:.0f}%")
 
     def _draw_background(self, draw: ImageDraw.ImageDraw, x: int, y: int) -> None:
-        """Draw the background circle"""
+        """Draw the background circle."""
         r = self.config['outer_radius']
         box = (x - r, y - r, x + r, y + r)
         draw.ellipse(box, fill=self.config['bg_color'])

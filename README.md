@@ -1,7 +1,6 @@
 # Raspberry Pi System Monitor LCD Panel
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square)](https://www.python.org/) [![C++](https://img.shields.io/badge/C%2B%2B-17-blue?style=flat-square)](https://isocpp.org/) [![Arduino](https://img.shields.io/badge/Arduino-IDE-orange?style=flat-square)](https://www.arduino.cc/) [![Docker](https://img.shields.io/badge/Docker-Ready-blue?style=flat-square)](https://www.docker.com/) [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 A multi-mode system monitor for Raspberry Pi with support for:
 - **Direct LCD display** (ILI9163 via SPI)
@@ -9,6 +8,24 @@ A multi-mode system monitor for Raspberry Pi with support for:
 - **Windows simulation** (Tkinter GUI for development)
 
 **STL files and photos for the 3D-printed enclosure are available on Thingiverse:** https://www.thingiverse.com/thing:7218125
+
+---
+
+## Table of Contents
+
+- [Motivation](#motivation)
+- [Features](#features)
+- [Gallery](#gallery)
+- [Architecture Highlights](#architecture-highlights)
+- [Hardware Requirements](#hardware-requirements)
+- [Software Dependencies](#software-dependencies)
+- [Configuration](#configuration)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Troubleshooting](#troubleshooting)
+- [Testing](#testing)
+- [Future Improvements](#future-improvements)
+- [Credits](#credits)
 
 ---
 
@@ -35,23 +52,26 @@ All STL files, print orientation suggestions and recommended print settings are 
 
 ## Features
 
-- **Real-time monitoring**:
-  - Public & Local IP Addresses
-  - CPU Usage & Temperature
-  - Memory Utilization
-  - Disk Space
-  - System Uptime
-  - Current Time
-- **Multi-screen support** with button navigation
-- **Three display modes**:
-  - Native SPI LCD (ILI9163)
-  - WiFi streaming to ESP32
-  - Desktop simulation (Windows/Tkinter)
-- **Hardware acceleration** for SPI displays
-- **Modular architecture**:
-  - Screen Management System
-  - Hardware Abstraction Layer
-  - Input Handling Framework
+### Multi-Screen System
+The application cycles through 4 screens with button navigation:
+
+1. **System Metrics** - Public/local IPs, CPU usage/temperature, memory, disk space, uptime, current time
+2. **Weather Information** - Current conditions, temperature, humidity, wind speed, cloud coverage (auto-refresh every 15 minutes)
+3. **Docker Containers** - Running container status, uptime, service overview (real-time updates every 5 seconds)
+4. **Animated Display** - Custom GIF animation with smooth frame transitions
+
+### Display Modes
+- **Native SPI LCD** (ILI9163) - Direct connection, lowest latency
+- **ESP32 WiFi Display** - Wireless streaming to remote ESP32-C3 with LCD
+- **Desktop Simulation** (Windows/Tkinter) - Development mode with GUI window
+
+### Architecture Features
+- **Modular screen system** with base class and helper methods
+- **Hardware abstraction layer** for multiple display types
+- **Centralized configuration** with structured dataclasses
+- **Advanced logging system** with colored console output and module-specific prefixes
+- **Resource management** with singleton pattern for fonts and icons
+- **Input handling framework** supporting both GPIO and keyboard input
 
 ## Gallery
 
@@ -61,54 +81,74 @@ All STL files, print orientation suggestions and recommended print settings are 
 <img src="https://cdn.thingiverse.com/assets/f3/40/92/27/14/Imagen_de_WhatsApp_2025-11-30_a_las_19.52.12_91d858ae.jpg" alt="Me holding it without support bracket" width="400"/>
 <img src="https://cdn.thingiverse.com/assets/f1/e4/e4/e2/ca/Imagen_de_WhatsApp_2025-11-30_a_las_19.52.12_b7621782.jpg" alt="Disconnected message, now it's in english but I'm too lazy to take another photo" width="400"/>
 
-## Display Modes
 
-### 1. Native LCD (Raspberry Pi)
-Direct SPI connection to 1.44" 128x128 ILI9163 display. Lowest latency, requires physical wiring.
-
-### 2. ESP32 WiFi Display
-Stream display data over WiFi to an ESP32-C3 with attached LCD. Benefits:
-- No physical connection required
-- Flexible placement
-- Can be powered independently
-- Same visual output as native mode
-
-### 3. Windows Simulation
-Development mode with Tkinter window showing what would appear on the LCD.
 
 ## Project Structure
 
 ```bash
 lcdstats/
+├── config/
+│   └── config.py                 # Structured configuration with dataclasses
 ├── devices/
-│   ├── device.py                 # Interface for display devices
-│   ├── fake_display.py           # Tkinter-based simulator
-│   ├── ILI9163.py                # Native SPI LCD driver
-│   └── esp32_wifi_display.py     # WiFi streaming client
-├── esp32_display_server/         # ESP32 firmware (Arduino)
-│   ├── config.h                  # WiFi & hardware config
+│   ├── device.py                 # Abstract interfaces for display devices
+│   ├── fake_display.py           # Tkinter-based simulator for development
+│   ├── ILI9163.py                # Native SPI LCD driver (Raspberry Pi)
+│   └── esp32_wifi_display.py     # WiFi streaming client for ESP32
+├── esp32_display_server/         # ESP32 firmware (Arduino IDE)
+│   ├── config.h                  # WiFi & hardware configuration
 │   ├── display.h/cpp             # ILI9163 driver for ESP32
-│   ├── input.h/cpp               # Button handler
-│   ├── network.h/cpp             # WiFi protocol
+│   ├── input.h/cpp               # Button input handling
+│   ├── network.h/cpp             # WiFi communication protocol
 │   ├── state_manager.h/cpp       # Device state machine
-│   ├── progress.h/cpp            # Progress indicator UI
-│   └── esp32_display_server.ino  # Main firmware
-├── fonts/                        # Custom fonts
-├── resources/                    # Graphics (icons, GIFs)
-├── tests/                        # Validation suite
-├── utils/                        # Helper classes
+│   ├── progress.h/cpp            # Progress indicator UI component
+│   └── esp32_display_server.ino  # Main firmware entry point
+├── fonts/                        # Custom TrueType fonts
+├── resources/                    # Graphics assets (icons, GIFs)
+├── tests/                        # Test suite and validation
+├── utils/                        # Utility classes and helpers
 │   └── progress_indicator.py     # Circular progress widget
 ├── views/                        # UI Screen implementations
-│   ├── screen.py                 # Abstract base class
-│   ├── main_screen.py            # System metrics display
-│   └── secondary_screen.py       # Media/animation display
-├── data_gatherer.py              # System metrics collector
-├── input_handler.py              # Input processor
-├── screen_manager.py             # Screen state controller
-├── stats.py                      # Main application
-├── Dockerfile                    # Docker container config
-└── docker-compose.yml            # Docker orchestration
+│   ├── screen.py                 # Base class with common utilities
+│   ├── main_screen.py            # System metrics (Screen 1)
+│   ├── secondary_screen.py       # Weather information (Screen 2)
+│   ├── third_screen.py           # Docker containers (Screen 3)
+│   └── fourth_screen.py          # Animated GIF display (Screen 4)
+├── logger.py                     # Advanced logging system with colors
+├── resource_manager.py           # Singleton for shared resources
+├── weather_data.py               # Weather API data mappings
+├── data_gatherer.py              # System metrics collection with caching
+├── input_handler.py              # Unified input (GPIO + keyboard)
+├── screen_manager.py             # Screen state and navigation management
+├── stats.py                      # Main application entry point
+├── requirements.txt              # Python dependencies (Raspberry Pi)
+├── requirements-windows.txt      # Python dependencies (Windows)
+├── Dockerfile                    # Docker container configuration
+└── docker-compose.yml            # Docker orchestration with environment variables
 ```
+
+## Architecture Highlights
+
+### Configuration System (`config/config.py`)
+Structured configuration with dataclasses and environment variable support:
+- **HardwareConfig**: GPIO pins, SPI settings, screen dimensions
+- **AppConfig**: Frame rate, input handling, update intervals
+- **APIConfig**: Weather API with validation and environment variables
+- **DockerConfig**: Container monitoring settings
+- **DisplayConfig**: ESP32 WiFi and simulation parameters
+- **VisualConfig**: Colors, temperature thresholds, animations
+- **FontConfig**: Font paths and sizes
+
+### Logging Infrastructure (`logger.py`)
+Professional logging system with colored console output, module-specific prefixes, and configurable levels (DEBUG, INFO, WARNING, ERROR, CRITICAL). Consistent format: `[LEVEL] [Module] Message`.
+
+### Resource Management (`resource_manager.py`)
+Singleton pattern for efficient resource handling with font caching, centralized icon definitions, and memory-efficient loading.
+
+### Screen System (`views/screen.py`)
+Object-oriented architecture with base Screen class providing font helpers, icon support, color gradients, drawing utilities, and consistent `update()`/`draw()` interface.
+
+### Input Handling (`input_handler.py`)
+Unified input supporting GPIO buttons with debouncing, keyboard simulation (spacebar), short/long press detection, and cross-platform compatibility with graceful fallbacks.
 
 ## Hardware Requirements
 
@@ -129,18 +169,80 @@ lcdstats/
 
 ## Software Dependencies
 
+### Raspberry Pi (Native LCD Mode)
 ```bash
-# requirements.txt (Raspberry Pi - Native mode)
-Pillow==10.3.0      # Image processing
-numpy==1.26.4       # Buffer management
-periphery==2.1.1    # GPIO control
-spidev==3.6         # SPI communication
+# Core dependencies
+Pillow==10.3.0          # Image processing
+numpy==1.26.4           # Array operations
+python-periphery==2.4.1 # GPIO control
+spidev==3.6             # SPI communication
 
-# requirements-windows.txt (Development)
-Pillow==10.3.0
-numpy==1.26.4
-tkinter==0.1.0      # GUI framework
+# Optional dependencies
+requests==2.31.0        # Weather API (Screen 2)
+docker==7.0.0           # Docker monitoring (Screen 3)
 ```
+
+### Windows (Development/Simulation)
+```bash
+# Core dependencies
+Pillow==10.3.0          # Image processing
+numpy==1.26.4           # Array operations
+
+# Optional dependencies
+requests==2.31.0        # Weather API (Screen 2)
+docker==7.0.0           # Docker monitoring (Screen 3)
+```
+
+**Note**: `tkinter` is included with Python on Windows, no separate installation needed.
+
+## Configuration
+
+### Environment Variables (Recommended)
+The application supports environment variables for sensitive configuration:
+
+```bash
+# Weather API configuration
+export WEATHER_API_KEY="your_api_key_here"
+export WEATHER_LOCATION="37.239541,-115.812265"  # Your coordinates
+export WEATHER_UPDATE_INTERVAL="900.0"  # 15 minutes
+```
+
+### Weather API Setup (Optional - for Screen 2)
+1. Get a free API key from [WeatherAPI.com](https://www.weatherapi.com/)
+2. Set environment variables above or edit `config/config.py`
+
+### Customization
+Edit `config/config.py` to customize behavior:
+
+```python
+# Application behavior
+class AppConfig:
+    FPS: int = 30                    # Frames per second
+    LONG_PRESS_THRESHOLD: float = 3.0  # Long press duration
+    STARTING_SCREEN_INDEX: int = 0    # Starting screen
+
+# Temperature thresholds (for color coding)
+class VisualConfig:
+    MIN_TEMP: float = 40.0    # Blue (below this)
+    IDLE_TEMP: float = 50.0   # Green (normal)  
+    MAX_TEMP: float = 80.0    # Red (above this)
+
+# Docker monitoring
+class DockerConfig:
+    CONTAINER_UPDATE_INTERVAL: float = 5.0  # Update frequency
+    MAX_VISIBLE_CONTAINERS: int = 5
+
+# Display settings
+class DisplayConfig:
+    SCALE_FACTOR: int = 1       # Simulation mode scaling
+    ESP32_PORT: int = 8080      # WiFi communication port
+```
+
+### Logging
+Enable debug logging with: `python stats.py --debug`
+
+**Log Format**: `[LEVEL] [Module] Message`  
+**Levels**: DEBUG (cyan), INFO (green), WARNING (yellow), ERROR (red), CRITICAL (magenta)
 
 ## Wiring Diagrams
 
@@ -163,16 +265,16 @@ tkinter==0.1.0      # GUI framework
 
 | Pin               | ESP32-C3 GPIO | Function            |
 |:-----------------:|:-------------:|:--------------------|
-| VCC		      |     3.3V      | Power supply        |
-| GND		      |     GND       | Common ground       |
-| CS		      |    GPIO 7     | Chip Select         |
-| RST		      |    GPIO 8     | Display Reset       |
-| RS		      |    GPIO 10    | Data/Command Select |
-| SDI		      |    GPIO 6     | SPI Data (MOSI)     |
-| CLK		      |    GPIO 4     | SPI Clock           |
+| VCC               |     3.3V      | Power supply        |
+| GND               |     GND       | Common ground       |
+| CS                |    GPIO 7     | Chip Select         |
+| RST               |    GPIO 8     | Display Reset       |
+| RS                |    GPIO 10    | Data/Command Select |
+| SDI               |    GPIO 6     | SPI Data (MOSI)     |
+| CLK               |    GPIO 4     | SPI Clock           |
 | LED               |     3.3V      | Backlight Power     |
-|   Button Signal   |    GPIO 2     | Button input        |
-|   Button Ground   |     GND       | Button return path  |
+| Button Signal     |    GPIO 2     | Button input        |
+| Button Ground     |     GND       | Button return path  |
 
 **Note**: ESP32 button uses internal pull-up, no external resistor needed.
 
@@ -190,11 +292,14 @@ sudo apt update && sudo apt install -y \
   python3-spidev
 
 # 2. Create and activate virtual environment
-python -m venv stats_env
+python3 -m venv stats_env
 source stats_env/bin/activate
 
 # 3. Install Python packages
 pip install -r requirements.txt
+
+# 4. (Optional) Configure weather API in config.py
+# Edit config.py and add your WeatherAPI.com key
 ```
 
 ### Option 2: Docker Installation (Recommended for Raspberry Pi)
@@ -235,6 +340,9 @@ stats_env\Scripts\activate
 
 # 2. Install dependencies
 pip install -r requirements-windows.txt
+
+# 3. (Optional) Configure weather API in config.py
+# Edit config.py and add your WeatherAPI.com key
 ```
 
 ### ESP32 Firmware Installation
@@ -274,7 +382,7 @@ pip install -r requirements-windows.txt
    - Press the **RESET** button on your ESP32
    - You should see:
      ```
-     === ESP32 Display System - Refactored ===
+     === ESP32 Display System ===
      Connecting to WiFi....
      WiFi Connected!
      IP Address: 192.168.0.199
@@ -286,6 +394,19 @@ pip install -r requirements-windows.txt
 6. **Note the IP address** shown on the ESP32 display - you'll need it for the Python client
 
 ## Usage
+
+### Command Line Options
+
+```bash
+python stats.py [OPTIONS]
+
+Options:
+  --display {auto,raspberry,window,esp32}
+                                  Display type to use (default: auto)
+  --esp32-host TEXT              ESP32 host IP address for WiFi display
+  --debug                        Enable debug logging with colored output
+  --help                         Show this help message
+```
 
 ### Native LCD Mode (Direct SPI)
 ```bash
@@ -305,7 +426,7 @@ python stats.py --display esp32 --esp32-host 192.168.0.199
 # Edit docker-compose.yml with your ESP32 IP, then:
 docker-compose up -d
 
-# View logs
+# View logs with color coding
 docker-compose logs -f
 
 # Stop
@@ -318,11 +439,33 @@ stats_env\Scripts\activate
 python stats.py --display window
 ```
 
+### Debug Mode
+Enable detailed logging for troubleshooting:
+
+```bash
+python stats.py --debug
+```
+
+This will show:
+- Colored log output by level
+- Module-specific prefixes
+- Detailed error messages with stack traces
+- Performance metrics and timing information
+
 ### Controls
 
-- **Short press**: Cycle through screens
-- **Long press (3 seconds)**: Toggle display on/off
+- **Short press**: Cycle through screens (System → Weather → Docker → Animation)
+- **Long press (3 seconds)**: Toggle display on/off (shows progress indicator)
 - **Spacebar** (simulation mode): Emulates button press
+
+## Screen Navigation
+
+The display cycles through 4 screens:
+
+1. **System Info** - CPU, memory, disk, network, uptime
+2. **Weather** - Current conditions, temperature, humidity, wind
+3. **Docker** - Running containers with status and uptime
+4. **Animation** - Custom GIF display (configurable in config.py)
 
 ## Communication Protocol (ESP32 WiFi Mode)
 
@@ -339,13 +482,15 @@ Protocol features:
 - Error codes for debugging
 - Screen ID tracking for synchronization
 
-## Run Tests
+## Testing
 
 ```bash
 python -m lcdstats.tests.test_suite           # Interactive menu
 python -m lcdstats.tests.test_suite all       # Run all tests
 python -m lcdstats.tests.test_suite image     # Run specific test
 ```
+
+The project follows professional software engineering practices with centralized logging, type-safe configuration, graceful error handling, and modular architecture for easy extensibility.
 
 ## Troubleshooting
 
@@ -382,6 +527,13 @@ python -m lcdstats.tests.test_suite image     # Run specific test
 - Check if MAC filtering is enabled on your router
 - Try disabling static IP (`STATIC_IP_ENABLED false`) to use DHCP
 - Open Serial Monitor to see actual error messages
+
+**Problem**: Weather screen or Docker screen shows "No Docker" or error  
+**Solution**:
+- Weather API key not configured in `config.py`
+- Docker daemon not running: `sudo systemctl start docker`
+- Docker SDK not installed: `pip install docker`
+- Check API key is valid at WeatherAPI.com
 
 **Problem**: Docker container keeps restarting  
 **Solution**:
@@ -434,25 +586,37 @@ python -m lcdstats.tests.test_suite image     # Run specific test
 **Problem**: High CPU usage  
 **Solution**:
 - This is normal during ESP32 streaming (encoding RGB565)
-- Reduce FPS in stats.py if needed (change `FPS = 30` to lower value)
+- Reduce FPS in config.py: change `AppConfig.FPS` to lower value (e.g., 20)
 - Native LCD mode uses less CPU than WiFi streaming
 
 ## Future Improvements
 
-- **Backlight Control**: Move LED to GPIO for programmatic on/off
-- **Configurable Timeout**: Settings screen for auto-off timers
-- **Brightness Control**: PWM backlight dimming
-- **Themes**: Multiple color palettes
-- **Animated Transitions**: Smooth screen switching effects
-- **ESP32 Battery Support**: Add battery monitoring and low-power modes
-- **mDNS Discovery**: Auto-detect ESP32 displays on network
-- **Multiple Displays**: Support streaming to multiple ESP32 devices
+### Recently Implemented
+- Environment variables for sensitive configuration
+- Advanced logging system with colors and module prefixes
+- Type-safe configuration with dataclasses
+- Modular architecture with clean separation of concerns
+
+### Planned Features
+- Backlight control and PWM dimming
+- Configurable timeouts and themes
+- ESP32 battery monitoring and low-power modes
+- mDNS discovery for automatic ESP32 detection
+- Multiple display support
+- Additional screens (system logs, network traffic)
+- Mobile app for remote control
+
+### Technical Debt
+- WiFi security improvements for ESP32
+- Expanded unit test coverage
+- API documentation
+- Performance optimizations
+- Enhanced error recovery
 
 ## Credits & Acknowledgments
 
-This project was inspired by [mklements/OLED_Stats](https://github.com/mklements/OLED_Stats) — a great starting point for displaying system info on tiny screens. Big thanks for the spark!
+This project was inspired by [mklements/OLED_Stats](https://github.com/mklements/OLED_Stats), a great starting point for displaying system info on tiny screens. Big thanks for the spark!
 
 ## License
 
 MIT License - see [LICENSE](LICENSE) file for details.
-

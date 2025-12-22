@@ -22,7 +22,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir \
     Pillow==10.3.0 \
     numpy==1.26.4 \
-    python-periphery==2.4.1
+    python-periphery==2.4.1 \
+    requests==2.31.0 \
+    docker==7.0.0
 
 # Copy application code
 COPY . .
