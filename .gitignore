@@ -23,6 +23,7 @@ wheels/
 # Virtual environments
 stats_env/
 venv/
+.venv/
 ENV/
 env/
 

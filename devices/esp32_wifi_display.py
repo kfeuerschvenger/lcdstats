@@ -1,18 +1,19 @@
+"""
+ESP32 WiFi Display client with robust protocol implementation.
+"""
 import socket
 import json
 import threading
 import time
-import logging
 from PIL import Image
 import numpy as np
 from typing import Optional, Callable, Dict, Any
 from queue import Queue, Empty
 
 from devices.device import Device
+from logger import get_logger
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+logger = get_logger('ESP32')
 
 # Protocol constants
 CODE_OK = 0
@@ -34,6 +35,7 @@ RECONNECT_DELAYS = [1.0, 2.0, 5.0, 10.0, 15.0]
 # Logging throttle
 VERBOSE_LOG_DURATION = 300.0  # 5 minutes of verbose logging
 QUIET_LOG_INTERVAL = 3600.0   # Log every 1 hour when quiet
+
 
 class ESP32WiFiDisplay(Device):
     """WiFi display client for ESP32 with robust protocol implementation."""
@@ -87,6 +89,8 @@ class ESP32WiFiDisplay(Device):
         self.failed_sends = 0
         self.last_successful_send = 0
 
+        logger.info(f"Initializing ESP32 WiFi Display client for {host}:{port}")
+
         # Start connection
         if not self._connect():
             logger.warning("Initial connection failed. Starting reconnect loop...")
@@ -103,7 +107,9 @@ class ESP32WiFiDisplay(Device):
 
         if self._should_log_verbose():
             # Verbose logging for first 5 minutes
-            if level == "info":
+            if level == "debug":
+                logger.debug(message)
+            elif level == "info":
                 logger.info(message)
             elif level == "warning":
                 logger.warning(message)
@@ -113,7 +119,7 @@ class ESP32WiFiDisplay(Device):
         else:
             # Quiet mode: log every hour
             if now - self.last_quiet_log >= QUIET_LOG_INTERVAL:
-                logger.info(f"[Quiet mode] Still attempting reconnection... (attempt {self.reconnect_attempt + 1})")
+                logger.info(f"Still attempting reconnection (attempt {self.reconnect_attempt + 1})")
                 self.last_quiet_log = now
 
     def _connect(self) -> bool:
@@ -146,7 +152,8 @@ class ESP32WiFiDisplay(Device):
             self.reconnect_attempt = 0
             self.successful_sends = 0
             self.failed_sends = 0
-            logger.info(f"Connected successfully. Device: {self.device_width}x{self.device_height} {self.device_format} {self.device_endianness}")
+
+            logger.info(f"Connected successfully - Device: {self.device_width}x{self.device_height} {self.device_format} {self.device_endianness}")
             return True
 
         except Exception as e:
@@ -178,6 +185,7 @@ class ESP32WiFiDisplay(Device):
                 return False
 
             self.handshake_done = True
+            logger.debug("Handshake completed successfully")
             return True
 
         except json.JSONDecodeError as e:
@@ -218,6 +226,8 @@ class ESP32WiFiDisplay(Device):
         consecutive_errors = 0
         max_consecutive_errors = 5
 
+        logger.debug("Receiver thread started")
+
         while self.running and self.socket:
             try:
                 self.socket.settimeout(1.0)
@@ -252,23 +262,25 @@ class ESP32WiFiDisplay(Device):
                     self._handle_disconnect()
                     break
 
-        logger.info("Receiver thread stopped")
+        logger.debug("Receiver thread stopped")
 
     def _process_response(self, line: str) -> None:
         """Process a JSON response line from ESP32."""
         try:
             data = json.loads(line)
-            logger.debug(f"Received: {data}")
+            logger.debug(f"Received from ESP32: {data.get('status', 'unknown')}")
 
             # Handle commands from ESP32
             command = data.get("command")
             if command == "REQUEST_NEXT_SCREEN":
                 last = data.get("last", "")
+                logger.debug(f"ESP32 requested next screen (last: {last})")
                 if self.on_request_next_screen:
                     threading.Thread(target=self.on_request_next_screen, args=(last,), daemon=True).start()
                 return
 
             elif command == "REQUEST_STOP_SENDING":
+                logger.debug("ESP32 requested stop sending")
                 if self.on_request_stop_sending:
                     threading.Thread(target=self.on_request_stop_sending, daemon=True).start()
                 return
@@ -284,7 +296,7 @@ class ESP32WiFiDisplay(Device):
                         event.set()
 
         except json.JSONDecodeError as e:
-            logger.warning(f"JSON parse error: {line} - {e}")
+            logger.warning(f"JSON parse error: {line[:50]}... - {e}")
         except Exception as e:
             logger.error(f"Response processing error: {e}")
 
@@ -321,8 +333,8 @@ class ESP32WiFiDisplay(Device):
         if self.socket:
             try:
                 self.socket.close()
-            except:
-                pass
+            except Exception as e:
+                logger.debug(f"Error closing socket: {e}")
             self.socket = None
 
     def _handle_disconnect(self) -> None:
@@ -354,7 +366,7 @@ class ESP32WiFiDisplay(Device):
             self.reconnect_attempt += 1
 
         if not self.reconnect_indefinitely:
-            logger.info("Stopped reconnection attempts (reconnect_indefinitely=False)")
+            logger.info("Stopped reconnection attempts")
 
     def _convert_to_rgb565(self, image: Image.Image) -> bytes:
         """Convert PIL image to RGB565 little-endian bytes."""
@@ -395,16 +407,17 @@ class ESP32WiFiDisplay(Device):
             if self._send_display_data(data, self.last_screen_id):
                 self.successful_sends += 1
                 self.last_successful_send = time.time()
-                self.failed_sends = 0  # Reset failure counter on success
+                self.failed_sends = 0
+                logger.debug(f"Frame sent successfully (total: {self.successful_sends})")
                 return
-            
+
             self.failed_sends += 1
             logger.warning(f"Display send failed, retry {attempt + 1}/{MAX_RETRIES}")
             time.sleep(0.5)
 
         # All retries failed
         logger.error(f"Display send failed after all retries (consecutive failures: {self.failed_sends})")
-        
+
         # If we have too many failures, trigger reconnection
         if self.failed_sends >= 3:
             logger.error("Too many consecutive send failures, triggering reconnection")
@@ -429,7 +442,7 @@ class ESP32WiFiDisplay(Device):
                 # Wait for ready response
                 response = self._wait_for_response("ready", READY_TIMEOUT)
                 if not response or response.get("code") != CODE_OK:
-                    logger.error(f"No ready response: {response}")
+                    logger.error("No ready response from ESP32")
                     return False
 
                 # Send binary payload in chunks
@@ -439,12 +452,12 @@ class ESP32WiFiDisplay(Device):
                     sent = self.socket.send(chunk)
                     total_sent += sent
 
-                logger.debug(f"Sent {total_sent} bytes")
+                logger.debug(f"Sent {total_sent} bytes to ESP32")
 
                 # Wait for completion response
                 response = self._wait_for_response("ok", ACK_TIMEOUT)
                 if not response:
-                    logger.error("No completion response")
+                    logger.error("No completion response from ESP32")
                     return False
 
                 code = response.get("code", -1)
@@ -474,9 +487,11 @@ class ESP32WiFiDisplay(Device):
     def set_screen_id(self, screen_id: str) -> None:
         """Set the current screen ID for tracking."""
         self.last_screen_id = screen_id
+        logger.debug(f"Screen ID set to: {screen_id}")
 
     def clear(self) -> None:
         """Clear the display (send black image)."""
+        logger.debug("Clearing display")
         black_image = Image.new('RGB', (self.width, self.height), (0, 0, 0))
         self.display(black_image)
 
@@ -486,10 +501,12 @@ class ESP32WiFiDisplay(Device):
 
     def close(self) -> None:
         """Close connection and cleanup resources."""
-        logger.info("Closing ESP32WiFiDisplay")
-        self.reconnect_indefinitely = False  # Stop reconnection attempts
+        logger.info("Closing ESP32 WiFi Display connection")
+        self.reconnect_indefinitely = False
         self.running = False
         self._disconnect()
 
         if self.receiver_thread and self.receiver_thread.is_alive():
             self.receiver_thread.join(timeout=2.0)
+
+        logger.info("ESP32 WiFi Display closed")

@@ -1,3 +1,6 @@
+"""
+ILI9163 LCD display driver for Raspberry Pi.
+"""
 import numpy as np
 from periphery import GPIO
 from PIL import Image
@@ -5,6 +8,9 @@ import spidev
 import time
 
 from devices.device import Device
+from logger import get_logger
+
+logger = get_logger('ILI9163')
 
 # GPIO chip path
 GPIO_CHIP_PATH = "/dev/gpiochip0"
@@ -74,29 +80,50 @@ class ILI9163(Device):
         if int(self.rotation) not in ROTATION_MADCTL:
             raise ValueError(f"Unsupported rotation: {self.rotation}")
 
-        self.dc = GPIO(GPIO_CHIP_PATH, dc_pin, "out")
-        self.rst = GPIO(GPIO_CHIP_PATH, rst_pin, "out")
-        self.cs = GPIO(GPIO_CHIP_PATH, cs_pin, "out")
+        logger.info(f"Initializing ILI9163 display: {width}x{height}, rotation={rotation}°")
+        logger.debug(f"GPIO pins - DC:{dc_pin}, RST:{rst_pin}, CS:{cs_pin}")
+        logger.debug(f"SPI config - Bus:{spi_bus}, Device:{spi_device}, Speed:{SPI_SPEED_HZ}Hz")
+
+        try:
+            self.dc = GPIO(GPIO_CHIP_PATH, dc_pin, "out")
+            self.rst = GPIO(GPIO_CHIP_PATH, rst_pin, "out")
+            self.cs = GPIO(GPIO_CHIP_PATH, cs_pin, "out")
+            logger.debug("GPIO pins initialized successfully")
+        except Exception as e:
+            logger.error(f"Failed to initialize GPIO: {e}")
+            raise
+
         self._setup_spi(spi_bus, spi_device)
+        
         self.front_buffer: np.ndarray = np.zeros((height, width), dtype=np.uint16)
         self.back_buffer: np.ndarray = np.zeros_like(self.front_buffer)
         self._display_ready = False
+        
+        logger.info("Initializing display hardware...")
         self._init_display()
         time.sleep(0.5)
         self._display_ready = True
+        
+        logger.info("Display initialization complete")
         self.clear()
 
     def _setup_spi(self, bus, device):
         """Initialize and configure the SPI interface."""
-        self.spi = spidev.SpiDev()
-        self.spi.open(bus, device)
-        self.spi.max_speed_hz = SPI_SPEED_HZ
-        self.spi.mode = SPI_MODE
-        self.spi.bits_per_word = 8
-        self.spi.lsbfirst = False
+        try:
+            self.spi = spidev.SpiDev()
+            self.spi.open(bus, device)
+            self.spi.max_speed_hz = SPI_SPEED_HZ
+            self.spi.mode = SPI_MODE
+            self.spi.bits_per_word = 8
+            self.spi.lsbfirst = False
+            logger.debug(f"SPI initialized: bus={bus}, device={device}")
+        except Exception as e:
+            logger.error(f"Failed to initialize SPI: {e}")
+            raise
 
     def _hardware_reset(self):
         """Perform a hardware reset sequence using the RST GPIO pin."""
+        logger.debug("Performing hardware reset")
         self.rst.write(False)
         time.sleep(0.25)
         self.rst.write(True)
@@ -138,6 +165,7 @@ class ILI9163(Device):
             (CMD_DISPON, None, 150)
         ]
 
+        logger.debug("Sending initialization sequence")
         for cmd, args, delay in init_sequence:
             self._write([cmd], is_command=True)
             if args:
@@ -169,6 +197,7 @@ class ILI9163(Device):
         """
         self.back_buffer.fill(color)
         self.update()
+        logger.debug(f"Display cleared (color: 0x{color:04X})")
 
     def update(self) -> None:
         """
@@ -183,7 +212,8 @@ class ILI9163(Device):
         data = self.front_buffer.byteswap().tobytes()
         try:
             self._write(data, is_command=False)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Direct write failed, using chunked transfer: {e}")
             # Fallback: send data in smaller chunks
             for i in range(0, len(data), CHUNK_SIZE):
                 self._write(data[i:i+CHUNK_SIZE], is_command=False)
@@ -195,18 +225,21 @@ class ILI9163(Device):
         Args:
             image (PIL.Image.Image): Input image to display.
         """
-        if image.mode == 'RGBA':
-            bg = Image.new("RGBA", image.size, (0, 0, 0, 255))
-            image = Image.alpha_composite(bg, image)
-        
-        img = image.convert('RGB').resize((self.width, self.height))
-        arr = np.array(img, dtype=np.uint16)
-        r = (arr[:, :, 0] & 0xF8) << 8
-        g = (arr[:, :, 1] & 0xFC) << 3
-        b = (arr[:, :, 2] & 0xF8) >> 3
-        rgb565 = r | g | b
-        np.copyto(self.back_buffer, rgb565)
-        self.update()
+        try:
+            if image.mode == 'RGBA':
+                bg = Image.new("RGBA", image.size, (0, 0, 0, 255))
+                image = Image.alpha_composite(bg, image)
+            
+            img = image.convert('RGB').resize((self.width, self.height))
+            arr = np.array(img, dtype=np.uint16)
+            r = (arr[:, :, 0] & 0xF8) << 8
+            g = (arr[:, :, 1] & 0xFC) << 3
+            b = (arr[:, :, 2] & 0xF8) >> 3
+            rgb565 = r | g | b
+            np.copyto(self.back_buffer, rgb565)
+            self.update()
+        except Exception as e:
+            logger.error(f"Failed to display image: {e}")
 
     def rgb_to_565(self, r: int, g: int, b: int) -> int:
         """
@@ -227,6 +260,7 @@ class ILI9163(Device):
 
     def __del__(self):
         try:
+            logger.debug("Cleaning up ILI9163 resources")
             self.spi.close()
         except Exception:
             pass
