@@ -1,6 +1,6 @@
 # Raspberry Pi System Monitor LCD Panel
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square)](https://www.python.org/) [![C++](https://img.shields.io/badge/C%2B%2B-17-blue?style=flat-square)](https://isocpp.org/) [![Arduino](https://img.shields.io/badge/Arduino-IDE-orange?style=flat-square)](https://www.arduino.cc/) [![Docker](https://img.shields.io/badge/Docker-Ready-blue?style=flat-square)](https://www.docker.com/) [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square)](https://www.python.org/) [![C++](https://img.shields.io/badge/C%2B%2B-17-blue?style=flat-square)](https://isocpp.org/) [![Arduino](https://img.shields.io/badge/Arduino-IDE-orange?style=flat-square)](https://www.arduino.cc/) [![Docker](https://img.shields.io/badge/Docker-Ready-blue?style=flat-square)](https://www.docker.com/) [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 A multi-mode system monitor for Raspberry Pi with support for:
 - **Direct LCD display** (ILI9163 via SPI)
@@ -116,7 +116,7 @@ lcdstats/
 ├── logger.py                     # Advanced logging system with colors
 ├── resource_manager.py           # Singleton for shared resources
 ├── weather_data.py               # Weather API data mappings
-├── data_gatherer.py              # System metrics collection with caching
+├── providers/                    # Metrics, weather and Docker data providers (real and demo)
 ├── input_handler.py              # Unified input (GPIO + keyboard)
 ├── screen_manager.py             # Screen state and navigation management
 ├── stats.py                      # Main application entry point
@@ -171,26 +171,22 @@ Unified input supporting GPIO buttons with debouncing, keyboard simulation (spac
 
 ### Raspberry Pi (Native LCD Mode)
 ```bash
-# Core dependencies
-Pillow==10.3.0          # Image processing
-numpy==1.26.4           # Array operations
-python-periphery==2.4.1 # GPIO control
-spidev==3.6             # SPI communication
-
-# Optional dependencies
-requests==2.31.0        # Weather API (Screen 2)
-docker==7.0.0           # Docker monitoring (Screen 3)
+# Python 3.11 or newer. Versions are pinned as ranges in requirements.txt
+Pillow                  # Image processing
+numpy                   # RGB565 packing
+python-periphery        # GPIO control
+spidev                  # SPI communication
+requests                # Weather API (Screen 2) and public IP lookup
+docker                  # Docker monitoring (Screen 3), 7.1 or newer
 ```
 
 ### Windows (Development/Simulation)
 ```bash
-# Core dependencies
-Pillow==10.3.0          # Image processing
-numpy==1.26.4           # Array operations
-
-# Optional dependencies
-requests==2.31.0        # Weather API (Screen 2)
-docker==7.0.0           # Docker monitoring (Screen 3)
+# Python 3.11 or newer. Versions are pinned as ranges in requirements-windows.txt
+Pillow                  # Image processing
+numpy                   # RGB565 packing
+requests                # Weather API (Screen 2) and public IP lookup
+docker                  # Docker monitoring (Screen 3), 7.1 or newer
 ```
 
 **Note**: `tkinter` is included with Python on Windows, no separate installation needed.
@@ -254,8 +250,8 @@ Enable debug logging with: `python stats.py --debug`
 | GND               | Pin 6        | Ground         | Common ground       |
 | SCL               | Pin 23       | GPIO 11 (SCLK) | SPI Clock           |
 | SDA               | Pin 19       | GPIO 10 (MOSI) | SPI Data            |
-| RES (Reset)       | Pin 22       | GPIO 25        | Display Reset       |
-| DC (Data/Command) | Pin 18       | GPIO 24        | Data/Command Select |
+| RES (Reset)       | Pin 18       | GPIO 24        | Display Reset       |
+| DC (Data/Command) | Pin 22       | GPIO 25        | Data/Command Select |
 | CS                | Pin 29       | GPIO 5         | Chip Select         |
 | LED               | Pin 17       | 3.3V Power     | Backlight Power     |
 | Button Signal     | Pin 12       | GPIO 18        | Button input        |
@@ -485,9 +481,10 @@ Protocol features:
 ## Testing
 
 ```bash
-python -m lcdstats.tests.test_suite           # Interactive menu
-python -m lcdstats.tests.test_suite all       # Run all tests
-python -m lcdstats.tests.test_suite image     # Run specific test
+python -m pytest                              # Automated tests (no hardware needed)
+python -m tools.hardware_demo                 # Hardware demos, interactive menu (Raspberry Pi)
+python -m tools.hardware_demo all             # Run every hardware demo
+python -m tools.hardware_demo image           # Run one hardware demo
 ```
 
 The project follows professional software engineering practices with centralized logging, type-safe configuration, graceful error handling, and modular architecture for easy extensibility.
@@ -555,9 +552,7 @@ The project follows professional software engineering practices with centralized
 
 **Problem**: System metrics show weird/simulated data  
 **Solution**:
-- Verify `IS_RASPBERRY: "true"` in docker-compose.yml
-- Check that privileged mode is enabled
-- Verify volumes are mounted: `/sys:/sys:ro` and `/proc:/proc:ro`
+- Verify `LCDSTATS_DEMO: "false"` is set, which docker-compose.pi.yml does (`-f docker-compose.yml -f docker-compose.pi.yml`)
 - Rebuild container: `docker-compose build --no-cache`
 
 ### Native LCD Issues

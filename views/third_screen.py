@@ -73,17 +73,21 @@ class ThirdScreen(Screen):
         draw.text((10, 60), message, font=self.font_small, fill=self.DEFAULT_COLOR)
         draw.text((10, 80), "Is Docker running?", font=self.font_small, fill=GREY)
 
-    def _page(self, count: int) -> tuple[int, int]:
-        """The page to show now and the number of pages. Pages rotate on the screen clock."""
-        per_page = self.config.docker.MAX_VISIBLE_CONTAINERS
-        pages = max(1, math.ceil(count / per_page))
+    def _page(self, count: int) -> tuple[int, int, int]:
+        """
+        The page to show now, the number of pages and the rows per page.
+
+        Pages rotate on the screen clock and are balanced: six containers with room for five
+        make two pages of three, not five and one.
+        """
+        pages = max(1, math.ceil(count / self.config.docker.MAX_VISIBLE_CONTAINERS))
+        per_page = max(1, math.ceil(count / pages))
         page = int(self.context.clock() / self.config.docker.PAGE_SECONDS) % pages
-        return page, pages
+        return page, pages, per_page
 
     def _draw_container_list(self, draw: ImageDraw.ImageDraw, state: ContainerState) -> None:
         """Draw one page of the container list and a footer."""
-        per_page = self.config.docker.MAX_VISIBLE_CONTAINERS
-        page, pages = self._page(len(state.containers))
+        page, pages, per_page = self._page(len(state.containers))
         visible = state.containers[page * per_page : (page + 1) * per_page]
 
         for row, container in enumerate(visible):

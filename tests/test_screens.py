@@ -158,6 +158,14 @@ class TestDockerScreen:
         second = self.render(context, state).tobytes()
         assert first != second
 
+    @pytest.mark.parametrize(
+        ("count", "pages", "per_page"), [(1, 1, 1), (5, 1, 5), (6, 2, 3), (11, 3, 4), (12, 3, 4)]
+    )
+    def test_pages_are_balanced(self, context, count, pages, per_page):
+        screen = ThirdScreen(context, StaticContainers(ContainerState()))
+        _, total_pages, rows = screen._page(count)
+        assert (total_pages, rows) == (pages, per_page)
+
     def test_stale_list_is_still_drawn_with_an_error(self, context):
         state = ContainerState(containers=(ContainerInfo("db", "running", "2d 1h"),), error="Request failed")
         assert distinct_colors(self.render(context, state)) > 1
