@@ -277,8 +277,6 @@ def main() -> None:
         logger.info("Keyboard interrupt received, shutting down...")
     except Exception as e:
         logger.critical(f"Fatal error: {e}", exc_info=True)
-        import traceback
-        traceback.print_exc()
     finally:
         if device:
             logger.info("Cleaning up device")
