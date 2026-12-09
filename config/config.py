@@ -62,8 +62,9 @@ class APIConfig:
     """External API configuration."""
     # Weather API
     WEATHER_API_URL: str = "https://api.weatherapi.com/v1/current.json"
-    WEATHER_API_KEY: str = os.getenv('WEATHER_API_KEY', 'YOUR_API_KEY_HERE')
-    WEATHER_LOCATION: str = os.getenv('WEATHER_LOCATION', '37.239541, -115.812265')       # Your coordinates
+    # Empty values (as passed through by docker-compose) fall back to the defaults
+    WEATHER_API_KEY: str = os.getenv('WEATHER_API_KEY') or 'YOUR_API_KEY_HERE'
+    WEATHER_LOCATION: str = os.getenv('WEATHER_LOCATION') or '37.239541, -115.812265'     # Your coordinates
     WEATHER_UPDATE_INTERVAL: float = float(os.getenv('WEATHER_UPDATE_INTERVAL', '900.0')) # 15 minutes
 
     def validate(self) -> bool:

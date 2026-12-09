@@ -1,0 +1,12 @@
+# Raspberry Pi override: real host metrics and Docker container stats.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
+services:
+  lcdstats:
+    privileged: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys:/sys:ro
+      - /proc:/proc:ro
+      - /etc/os-release:/etc/os-release:ro
+    environment:
+      IS_RASPBERRY: "true"
