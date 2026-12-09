@@ -29,7 +29,7 @@ dev = [
 
 [tool.setuptools]
 packages = ["config", "devices", "providers", "utils", "views"]
-py-modules = ["input_handler", "logger", "rendering", "resource_manager", "screen_manager", "stats", "weather_data"]
+py-modules = ["bootstrap", "input_handler", "logger", "rendering", "resource_manager", "screen_manager", "stats", "weather_data"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -41,7 +41,7 @@ filterwarnings = ["error"]
 [tool.ruff]
 line-length = 110
 target-version = "py311"
-extend-exclude = ["esp32_display_server", ".venv"]
+extend-exclude = ["esp32_display_server", ".venv", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
