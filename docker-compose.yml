@@ -3,36 +3,26 @@ services:
     build: .
     container_name: lcdstats
     restart: unless-stopped
-    
-    # Use host network for easy ESP32 communication
+
+    # Host network so the container can reach the ESP32 on the local network
     network_mode: host
-    
-    # OPTION 1: Privileged mode with bind mounts (REAL METRICS)
-    # Uncomment these lines to access host system metrics:
-    # privileged: true
-    # volumes:
-    #   - /sys:/sys:ro
-    #   - /proc:/proc:ro
-    #   - /etc/os-release:/etc/os-release:ro
-    
+
+    # Base configuration: no privileges, simulated metrics.
+    # On the Raspberry Pi, add docker-compose.pi.yml for real host metrics:
+    #   docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
     environment:
-      # Display mode: 'window', 'esp32', or 'raspberry'
-      DISPLAY_MODE: esp32
-      
-      # ESP32 IP address (CHANGE THIS to your ESP32's IP)
-      ESP32_HOST: 192.168.0.199
-      
-      # Set to 'true' to use real Raspberry Pi metrics
-      # Only works with privileged mode enabled above
-      IS_RASPBERRY: "false"
-    
-    # Logging configuration
+      # Display mode: 'window', 'esp32' or 'raspberry'
+      DISPLAY_MODE: ${DISPLAY_MODE:-esp32}
+
+      # ESP32 address on your network, set it in a local .env file
+      ESP32_HOST: ${ESP32_HOST:?Set ESP32_HOST in .env}
+
+      # Weather screen (WeatherAPI.com), optional
+      WEATHER_API_KEY: ${WEATHER_API_KEY:-}
+      WEATHER_LOCATION: ${WEATHER_LOCATION:-}
+
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
-
-# OPTION 2: Alternative with simulated metrics (SAFER, NO PRIVILEGES)
-# This is the default configuration - runs with simulated data
-# Good for testing ESP32 display without system access

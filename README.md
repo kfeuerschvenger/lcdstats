@@ -323,7 +323,7 @@ docker run -d \
   --name lcdstats \
   --network host \
   -e DISPLAY_MODE=esp32 \
-  -e ESP32_HOST=192.168.0.199 \
+  -e ESP32_HOST=<esp32-ip> \
   lcdstats
 ```
 
@@ -385,7 +385,7 @@ pip install -r requirements-windows.txt
      === ESP32 Display System ===
      Connecting to WiFi....
      WiFi Connected!
-     IP Address: 192.168.0.199
+     IP Address: <esp32-ip>
      Server started on port 8080
      System ready - State: DISCONNECTED
      ```
@@ -418,7 +418,7 @@ python stats.py --display raspberry
 ```bash
 # Make sure ESP32 is powered and showing its IP
 source stats_env/bin/activate
-python stats.py --display esp32 --esp32-host 192.168.0.199
+python stats.py --display esp32 --esp32-host <esp32-ip>
 ```
 
 ### Docker Mode (ESP32 WiFi)
