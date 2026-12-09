@@ -42,3 +42,10 @@ esp32_display_server/
 # Docker
 docker-compose.yml
 Dockerfile
+# Local-only files
+.env
+.env.*
+.no-telemetry
+.atl/
+docs/
+docker-compose.pi.yml

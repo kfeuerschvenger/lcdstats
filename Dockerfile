@@ -33,5 +33,5 @@ COPY . .
 ENV PYTHONUNBUFFERED=1
 ENV DISPLAY_MODE=esp32
 
-# Run the application
-CMD ["python", "stats.py", "--display", "esp32", "--esp32-host", "192.168.0.199"]
+# Run the application; ESP32_HOST comes from the environment (see docker-compose.yml)
+CMD ["sh", "-c", "exec python stats.py --display \"$DISPLAY_MODE\" --esp32-host \"$ESP32_HOST\""]
