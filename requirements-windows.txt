@@ -1,5 +1,5 @@
 # Core dependencies
-Pillow==10.3.0          # Image processing
+Pillow==13.0.0          # Image processing
 numpy==1.26.4           # Array operations
 
 # Optional dependencies
