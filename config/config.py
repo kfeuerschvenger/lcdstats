@@ -92,7 +92,6 @@ class DockerConfig:
     CONTAINER_UPDATE_INTERVAL: float = 5.0  # seconds
     MAX_VISIBLE_CONTAINERS: int = 5
     PAGE_SECONDS: float = 4.0  # time each page of containers stays on screen
-    SCROLL_SPEED: float = 10.0  # retained until the views stop using it
 
 
 @dataclass(frozen=True)
@@ -278,19 +277,3 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         runtime=RuntimeConfig(DISPLAY_MODE=mode, ESP32_HOST=_text(env, "ESP32_HOST", ""), DEMO=demo),
         problems=tuple(problems),
     )
-
-
-# =============================================================================
-# COMPATIBILITY SINGLETONS
-# =============================================================================
-# Modules that still import these names get a config built from the process
-# environment. New code receives a Config instead.
-
-_DEFAULT = load_config(os.environ)
-hardware = _DEFAULT.hardware
-app = _DEFAULT.app
-api = _DEFAULT.api
-docker = _DEFAULT.docker
-display = _DEFAULT.display
-visual = _DEFAULT.visual
-fonts = _DEFAULT.fonts

@@ -79,7 +79,13 @@ def setup_device(
         logger.info("Initializing Tkinter simulation window")
         root = tk.Tk()
         input_handler.register_keybinding(root)
-        return FakeDisplay(hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT, root, on_close=request_shutdown)
+        return FakeDisplay(
+            hardware.SCREEN_WIDTH,
+            hardware.SCREEN_HEIGHT,
+            root,
+            on_close=request_shutdown,
+            display_config=config.display,
+        )
 
     if display_type == "esp32":
         from devices.esp32_wifi_display import ESP32WiFiDisplay
@@ -95,6 +101,8 @@ def setup_device(
             port=config.display.ESP32_PORT,
             width=hardware.SCREEN_WIDTH,
             height=hardware.SCREEN_HEIGHT,
+            reconnect_indefinitely=config.display.ESP32_RECONNECT_INDEFINITELY,
+            chunk_size=config.display.ESP32_CHUNK_SIZE,
         )
 
         def on_request_next(last_screen: str) -> None:
