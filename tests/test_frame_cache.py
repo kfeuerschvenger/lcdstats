@@ -24,6 +24,9 @@ class CountingScreen:
     def cache_key(self):
         return self.key
 
+    def update(self, delta):
+        pass
+
     def draw(self, draw, image):
         self.draws += 1
 
@@ -164,6 +167,57 @@ class TestManagerKey:
         manager.current_press_duration = 0.0
         _, changed_back = cache.compose(manager, SIZE)
         assert changed_back  # the ring frame is not served for an idle screen
+
+    @pytest.mark.parametrize("index", [0, 1, 2, 3])
+    def test_the_ring_over_a_kept_screen_is_pixel_identical_to_a_full_redraw(self, manager, index):
+        manager.current_index = index
+        manager.update(0.0)
+        threshold = manager._app.LONG_PRESS_THRESHOLD
+
+        class FullRedraw:
+            """The screen and the ring drawn from scratch, with no reuse."""
+
+            def draw(self, draw, image):
+                manager.current_screen.draw(draw, image)
+                manager.progress_indicator.draw(image, manager.current_press_duration, threshold)
+
+        for fraction in (0.05, 0.1, 0.3, 0.5, 0.75, 0.99, 1.0, 1.4):
+            manager.current_press_duration = threshold * fraction
+            assert same_pixels(compose_frame(manager, SIZE), compose_frame(FullRedraw(), SIZE)), fraction
+
+    def test_the_screen_is_drawn_once_for_the_whole_press(self, manager):
+        screen = CountingScreen(("still",))
+        manager.screens[0] = screen
+        manager.current_index = 0
+        manager.update(0.0)
+        for fraction in (0.3, 0.5, 0.7):
+            manager.current_press_duration = manager._app.LONG_PRESS_THRESHOLD * fraction
+            compose_frame(manager, SIZE)
+        assert screen.draws == 1
+
+    def test_a_changed_screen_key_redraws_the_screen_under_the_ring(self, manager):
+        screen = CountingScreen(("one",))
+        manager.screens[0] = screen
+        manager.current_index = 0
+        manager.update(0.0)
+        manager.current_press_duration = 0.5
+        compose_frame(manager, SIZE)
+        screen.key = ("two",)
+        compose_frame(manager, SIZE)
+        assert screen.draws == 2
+
+    def test_the_kept_pixels_are_dropped_when_the_press_ends(self, manager):
+        screen = CountingScreen(("still",))
+        manager.screens[0] = screen
+        manager.current_index = 0
+        manager.update(0.0)
+        manager.current_press_duration = 0.5
+        compose_frame(manager, SIZE)
+        manager.current_press_duration = 0.0
+        compose_frame(manager, SIZE)
+        manager.current_press_duration = 0.5
+        compose_frame(manager, SIZE)
+        assert screen.draws == 3
 
     def test_a_switched_off_display_has_a_constant_key(self, manager):
         manager.toggle_device_state()

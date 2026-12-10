@@ -65,7 +65,7 @@ The same `compose_frame` serves the loop, the tests and the screenshot tool, so 
 
 - `draw()` never blocks and never calls a provider that can block. Providers return the latest immutable snapshot under a lock.
 - A screen's `cache_key()` contains every input of `draw()`. Equal keys mean identical frames.
-- The manager's key is `("off", None)` while the display is off, `None` while a button press is in progress (the ring may be drawn), otherwise the screen index plus the screen's own key.
+- The manager's key is `("off", None)` while the display is off, `None` while a button press is in progress (the ring may be drawn; the manager keeps the screen's pixels for the press and draws only the ring on top), otherwise the screen index plus the screen's own key.
 - Drivers also skip identical frames: the ILI9163 compares the packed array with its front buffer, the Tk window compares bytes, and the ESP32 client compares with the last queued frame and resends after 5 seconds as a keepalive.
 
 ## The four screens
