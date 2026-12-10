@@ -15,8 +15,6 @@ services:
     # Check yours with: getent group docker
     group_add:
       - "${DOCKER_GID:-999}"
-    # Only needed with DISPLAY_MODE=raspberry (SPI display wired to the Pi).
-    # The device nodes also have to be readable by the container user.
-    # devices:
-    #   - /dev/spidev0.0
-    #   - /dev/gpiochip0
+    # With DISPLAY_MODE=raspberry (SPI display wired to the Pi) also add docker-compose.spi.yml,
+    # which passes /dev/spidev0.0 and /dev/gpiochip0 and joins the spi and gpio groups through
+    # SPI_GID and GPIO_GID. It is a separate file so the ESP32 setup does not need SPI enabled.

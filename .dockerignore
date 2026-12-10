@@ -49,3 +49,4 @@ Dockerfile
 .atl/
 docs/
 docker-compose.pi.yml
+docker-compose.spi.yml

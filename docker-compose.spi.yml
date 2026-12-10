@@ -1,0 +1,21 @@
+# Raspberry Pi SPI display override: only for DISPLAY_MODE=raspberry (ILI9163 wired to the Pi).
+# Usage:
+#   DISPLAY_MODE=raspberry docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d
+#
+# It is a separate file because Docker refuses to start a container when a listed device does
+# not exist, and /dev/spidev0.0 only exists once SPI is enabled (raspi-config, Interface Options).
+# Keeping it out of docker-compose.pi.yml leaves the ESP32 setup working on a Pi without SPI.
+#
+# The container stays unprivileged. The device nodes belong to the host groups spi and gpio
+# (mode 660), so the container user is added to those groups by numeric ID. The IDs differ
+# between Raspberry Pi OS images, so they have no default: look them up on the Pi with
+#   getent group spi gpio
+# and set SPI_GID and GPIO_GID in the shell or in .env.
+services:
+  lcdstats:
+    devices:
+      - /dev/spidev0.0
+      - /dev/gpiochip0
+    group_add:
+      - "${SPI_GID:?Set SPI_GID to the host spi group ID (getent group spi)}"
+      - "${GPIO_GID:?Set GPIO_GID to the host gpio group ID (getent group gpio)}"

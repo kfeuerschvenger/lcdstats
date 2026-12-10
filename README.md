@@ -325,7 +325,8 @@ docker run -d \
 
 **Docker environment variables:**
 - `DISPLAY_MODE`: `window` (default), `esp32`, or `raspberry`
-- `ESP32_HOST`: IP address of ESP32 (required for `esp32` mode)
+- `ESP32_HOST`: IP address of ESP32 (required for `esp32` mode, ignored by the others)
+- `SPI_GID` and `GPIO_GID`: host group IDs of `spi` and `gpio` (`getent group spi gpio`), required by `docker-compose.spi.yml`, which runs the SPI display (`DISPLAY_MODE=raspberry`) from the container without privileges: `docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d`
 
 ### Option 3: Windows Simulation Setup
 

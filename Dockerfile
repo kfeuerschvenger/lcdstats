@@ -29,9 +29,11 @@ USER lcdstats
 ENV PYTHONUNBUFFERED=1
 ENV DISPLAY_MODE=esp32
 
-# The application is PID 1 (exec below), so its command line proves it is alive.
-HEALTHCHECK --interval=60s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import pathlib, sys; sys.exit(0 if b'stats.py' in pathlib.Path('/proc/1/cmdline').read_bytes() else 1)"]
+# The main loop touches this file about once a second. A hung loop stops touching it, which a
+# check on the process alone would not notice. A missing file fails the check too.
+ENV LCDSTATS_HEARTBEAT_FILE=/tmp/lcdstats.heartbeat
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["python", "-c", "import os, sys, time; sys.exit(0 if time.time() - os.stat(os.environ['LCDSTATS_HEARTBEAT_FILE']).st_mtime < 30 else 1)"]
 
 # ESP32_HOST comes from the environment (see docker-compose.yml)
 CMD ["sh", "-c", "exec python stats.py --display \"$DISPLAY_MODE\" --esp32-host \"$ESP32_HOST\""]

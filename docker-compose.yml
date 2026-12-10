@@ -20,8 +20,9 @@ services:
       # Set to false to skip the public IP lookup (ifconfig.me)
       LCDSTATS_PUBLIC_IP: ${LCDSTATS_PUBLIC_IP:-true}
 
-      # ESP32 address on your network, set it in a local .env file
-      ESP32_HOST: ${ESP32_HOST:?Set ESP32_HOST in .env}
+      # ESP32 address on your network, set it in a local .env file. Only DISPLAY_MODE=esp32
+      # needs it: the application stops at startup with an error when it is empty in that mode.
+      ESP32_HOST: ${ESP32_HOST:-}
 
       # Weather screen (WeatherAPI.com), optional
       WEATHER_API_KEY: ${WEATHER_API_KEY:-}
