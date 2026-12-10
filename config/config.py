@@ -9,9 +9,10 @@ its default and is reported through ``Config.warnings`` instead of raising.
 import math
 import os
 import platform
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 from logger import get_logger
 
@@ -25,6 +26,7 @@ DISPLAY_MODES = ("auto", "window", "esp32", "raspberry")
 
 Color3 = tuple[int, int, int]
 Color4 = tuple[int, int, int, int]
+_Number = TypeVar("_Number", int, float)
 
 # =============================================================================
 # CONFIGURATION SECTIONS
@@ -32,10 +34,11 @@ Color4 = tuple[int, int, int, int]
 
 
 @dataclass(frozen=True)
-class HardwareConfig:
+class HardwareConfig(object):
     """Pins and panel geometry for the Raspberry Pi display (BCM numbering)."""
 
-    GPIO_CHIP: str = "/dev/gpiochip0"  # the header chip, /dev/gpiochip4 on older Pi 5 kernels
+    # The header chip, /dev/gpiochip4 on older Pi 5 kernels
+    GPIO_CHIP: str = "/dev/gpiochip0"
     BUTTON_PIN: int = 18
 
     SCREEN_WIDTH: int = 128
@@ -50,32 +53,40 @@ class HardwareConfig:
 
 
 @dataclass(frozen=True)
-class AppConfig:
+class AppConfig(object):
     """Application behavior."""
 
     FPS: int = 30
-    LONG_PRESS_THRESHOLD: float = 3.0  # seconds
+    # Seconds
+    LONG_PRESS_THRESHOLD: float = 3.0
     DEBOUNCE_SECONDS: float = 0.03
     STARTING_SCREEN_INDEX: int = 0
-    DATA_UPDATE_INTERVAL: float = 1.0  # seconds between metric samples
-    HEAVY_GATHER_INTERVAL: float = 300.0  # seconds between public IP lookups
+    # Seconds between metric samples
+    DATA_UPDATE_INTERVAL: float = 1.0
+    # Seconds between public IP lookups
+    HEAVY_GATHER_INTERVAL: float = 300.0
 
 
 @dataclass(frozen=True)
-class APIConfig:
+class APIConfig(object):
     """External API settings. The key never appears in repr output or logs."""
 
     WEATHER_API_URL: str = "https://api.weatherapi.com/v1/current.json"
     WEATHER_API_KEY: str = field(default=PLACEHOLDER_API_KEY, repr=False)
     WEATHER_LOCATION: str = "37.239541, -115.812265"
-    WEATHER_UPDATE_INTERVAL: float = 900.0  # seconds
-    WEATHER_RETRY_INTERVAL: float = 60.0  # seconds after a failed request
-    WEATHER_TIMEOUT: float = 10.0  # seconds
+    # Seconds
+    WEATHER_UPDATE_INTERVAL: float = 900.0
+    # Seconds after a failed request
+    WEATHER_RETRY_INTERVAL: float = 60.0
+    # Seconds
+    WEATHER_TIMEOUT: float = 10.0
 
     PUBLIC_IP_ENABLED: bool = True
     PUBLIC_IP_URL: str = "https://ifconfig.me/ip"
-    PUBLIC_IP_TIMEOUT: float = 5.0  # seconds
-    PUBLIC_IP_RETRY_INTERVAL: float = 60.0  # seconds after a failed lookup
+    # Seconds
+    PUBLIC_IP_TIMEOUT: float = 5.0
+    # Seconds after a failed lookup
+    PUBLIC_IP_RETRY_INTERVAL: float = 60.0
 
     @property
     def weather_configured(self) -> bool:
@@ -88,19 +99,22 @@ class APIConfig:
 
 
 @dataclass(frozen=True)
-class DockerConfig:
+class DockerConfig(object):
     """Docker monitoring."""
 
-    CONTAINER_UPDATE_INTERVAL: float = 5.0  # seconds
+    # Seconds
+    CONTAINER_UPDATE_INTERVAL: float = 5.0
     MAX_VISIBLE_CONTAINERS: int = 5
-    PAGE_SECONDS: float = 4.0  # time each page of containers stays on screen
+    # Time each page of containers stays on screen
+    PAGE_SECONDS: float = 4.0
 
 
 @dataclass(frozen=True)
-class DisplayConfig:
+class DisplayConfig(object):
     """Tkinter window and ESP32 settings."""
 
-    SCALE_FACTOR: int = 1  # 1 = real size, 2 = double size
+    # 1 = real size, 2 = double size
+    SCALE_FACTOR: int = 1
     BACKGROUND_COLOR: str = "#FFFFFF"
     CLEAR_COLOR: Color3 = (0, 0, 0)
 
@@ -110,7 +124,7 @@ class DisplayConfig:
 
 
 @dataclass(frozen=True)
-class VisualConfig:
+class VisualConfig(object):
     """Visual styling."""
 
     DEFAULT_COLOR: Color4 = (255, 255, 255, 255)
@@ -134,7 +148,7 @@ class VisualConfig:
 
 
 @dataclass(frozen=True)
-class FontConfig:
+class FontConfig(object):
     """Font paths and sizes."""
 
     MAIN_FONT_PATH: str = str(PROJECT_ROOT / "fonts" / "PixelOperator.ttf")
@@ -148,16 +162,17 @@ class FontConfig:
 
 
 @dataclass(frozen=True)
-class RuntimeConfig:
+class RuntimeConfig(object):
     """How the process runs: where it draws and whether its data is simulated."""
 
     DISPLAY_MODE: str = "auto"
     ESP32_HOST: str = ""
-    DEMO: bool = False  # True means every provider returns simulated data
+    # True means every provider returns simulated data
+    DEMO: bool = False
 
 
 @dataclass(frozen=True)
-class Config:
+class Config(object):
     """The whole configuration, immutable once built."""
 
     hardware: HardwareConfig = field(default_factory=HardwareConfig)
@@ -192,7 +207,26 @@ def _text(env: Mapping[str, str], key: str, default: str) -> str:
     return value.strip() if value and value.strip() else default
 
 
-def _number(env, key, default, cast, problems, minimum=None, maximum=None):
+def _invalid_reason(value: _Number, minimum: _Number | None, maximum: _Number | None) -> str | None:
+    """Return why a parsed number is rejected, or None when it is acceptable."""
+    if not math.isfinite(value):
+        return "is not a finite number"
+    if minimum is not None and value < minimum:
+        return f"is below {minimum}"
+    if maximum is not None and value > maximum:
+        return f"is above {maximum}"
+    return None
+
+
+def _number(
+    env: Mapping[str, str],
+    key: str,
+    default: _Number,
+    cast: Callable[[str], _Number],
+    problems: list[str],
+    minimum: _Number | None = None,
+    maximum: _Number | None = None,
+) -> _Number:
     """Parse a number, recording a problem and using the default when it is malformed."""
     raw = env.get(key)
     if raw is None or not raw.strip():
@@ -200,18 +234,13 @@ def _number(env, key, default, cast, problems, minimum=None, maximum=None):
     try:
         value = cast(raw.strip())
     except ValueError:
-        problems.append(f"{key}={raw!r} is not a valid number, using {default}")
-        return default
-    if not math.isfinite(value):
-        problems.append(f"{key}={raw!r} is not a finite number, using {default}")
-        return default
-    if minimum is not None and value < minimum:
-        problems.append(f"{key}={raw!r} is below {minimum}, using {default}")
-        return default
-    if maximum is not None and value > maximum:
-        problems.append(f"{key}={raw!r} is above {maximum}, using {default}")
-        return default
-    return value
+        reason: str | None = "is not a valid number"
+    else:
+        reason = _invalid_reason(value, minimum, maximum)
+        if reason is None:
+            return value
+    problems.append(f"{key}={raw!r} {reason}, using {default}")
+    return default
 
 
 def _flag(env: Mapping[str, str], key: str, default: bool, problems: list[str]) -> bool:
@@ -220,10 +249,8 @@ def _flag(env: Mapping[str, str], key: str, default: bool, problems: list[str]) 
     if raw is None or not raw.strip():
         return default
     value = raw.strip().lower()
-    if value in _TRUE:
-        return True
-    if value in _FALSE:
-        return False
+    if value in _TRUE | _FALSE:
+        return value in _TRUE
     problems.append(f"{key}={raw!r} is not a boolean, using {default}")
     return default
 

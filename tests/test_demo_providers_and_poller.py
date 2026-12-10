@@ -9,7 +9,9 @@ from providers.poller import Poller
 
 
 def test_demo_metrics_are_a_pure_function_of_the_clock():
-    assert DemoMetricsProvider(lambda: 12.5).snapshot() == DemoMetricsProvider(lambda: 12.5).snapshot()
+    first = DemoMetricsProvider(lambda: 12.5).snapshot()
+    second = DemoMetricsProvider(lambda: 12.5).snapshot()
+    assert first == second
 
 
 def test_demo_metrics_stay_in_range():
@@ -23,7 +25,7 @@ def test_demo_metrics_stay_in_range():
 def test_demo_metrics_use_documentation_addresses():
     snapshot = DemoMetricsProvider(lambda: 0.0).snapshot()
     assert snapshot.public_ip.startswith("203.0.113.")
-    assert snapshot.local_ip.startswith("192.168.")
+    assert snapshot.local_ip.startswith("192.0.2.")
 
 
 def test_demo_weather_is_complete_and_has_a_countdown():
@@ -36,7 +38,8 @@ def test_demo_weather_is_complete_and_has_a_countdown():
 def test_demo_containers_rotate_with_the_clock():
     first = DemoContainerProvider(lambda: 0.0).list()
     second = DemoContainerProvider(lambda: 10.0).list()
-    assert first.demo and second.demo
+    assert first.demo
+    assert second.demo
     assert first != second
     assert DemoContainerProvider(lambda: 0.0).list() == first
 

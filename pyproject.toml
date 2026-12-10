@@ -47,6 +47,8 @@ extend-exclude = ["esp32_display_server", ".venv", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+# Sonar S1722 wants every class to name a base explicitly, which UP004 would strip again.
+ignore = ["UP004"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["config", "devices", "providers", "utils", "views"]

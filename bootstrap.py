@@ -1,5 +1,6 @@
 """Builds the providers and screens for a configuration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from config.config import Config
@@ -19,14 +20,14 @@ logger = get_logger("Bootstrap")
 
 
 @dataclass
-class Providers:
+class Providers(object):
     """The three data sources the screens read."""
 
     metrics: MetricsProvider
     weather: WeatherProvider
     containers: ContainerProvider
 
-    def _all(self) -> tuple:
+    def _all(self) -> tuple[MetricsProvider, WeatherProvider, ContainerProvider]:
         return (self.metrics, self.weather, self.containers)
 
     def start(self) -> None:
@@ -62,7 +63,7 @@ def build_providers(config: Config) -> Providers:
     )
 
 
-def demo_providers(config: Config, clock=None) -> Providers:
+def demo_providers(config: Config, clock: Callable[[], float] | None = None) -> Providers:
     """Demo providers, optionally driven by a fixed clock."""
     args = (clock,) if clock else ()
     return Providers(

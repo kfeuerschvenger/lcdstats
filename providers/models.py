@@ -11,7 +11,7 @@ from typing import Protocol
 
 
 @dataclass(frozen=True)
-class MetricsSnapshot:
+class MetricsSnapshot(object):
     """System metrics. Fractions are in the range 0.0 to 1.0, None means unavailable."""
 
     cpu: float | None = None
@@ -24,7 +24,7 @@ class MetricsSnapshot:
 
 
 @dataclass(frozen=True)
-class WeatherData:
+class WeatherData(object):
     """One successful weather observation."""
 
     location: str = "Unknown"
@@ -39,7 +39,7 @@ class WeatherData:
 
 
 @dataclass(frozen=True)
-class WeatherState:
+class WeatherState(object):
     """
     What the weather screen shows.
 
@@ -54,7 +54,7 @@ class WeatherState:
 
 
 @dataclass(frozen=True)
-class ContainerInfo:
+class ContainerInfo(object):
     """A Docker container as shown on screen. Status is running, stopped, paused or unknown."""
 
     name: str
@@ -63,7 +63,7 @@ class ContainerInfo:
 
 
 @dataclass(frozen=True)
-class ContainerState:
+class ContainerState(object):
     """The container list, the last error and whether the data is simulated."""
 
     containers: tuple[ContainerInfo, ...] = ()

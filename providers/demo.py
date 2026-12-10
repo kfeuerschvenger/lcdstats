@@ -21,10 +21,10 @@ from providers.models import (
 
 # Documentation address ranges (RFC 5737), never a real host.
 DEMO_PUBLIC_IP = "203.0.113.42"
-DEMO_LOCAL_IP = "192.168.0.42"
+DEMO_LOCAL_IP = "192.0.2.42"
 
 
-class DemoMetricsProvider:
+class DemoMetricsProvider(object):
     """Smoothly varying metrics derived from the clock."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
@@ -45,7 +45,7 @@ class DemoMetricsProvider:
         )
 
 
-class DemoWeatherProvider:
+class DemoWeatherProvider(object):
     """A fixed, plausible observation."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic, interval: float = 900.0) -> None:
@@ -72,7 +72,7 @@ class DemoWeatherProvider:
         )
 
 
-class DemoContainerProvider:
+class DemoContainerProvider(object):
     """A fixed list whose states rotate every ten seconds."""
 
     CYCLE_SECONDS = 10
