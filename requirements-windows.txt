@@ -1,7 +1,5 @@
-# Core dependencies
-Pillow==10.3.0          # Image processing
-numpy==1.26.4           # Array operations
-
-# Optional dependencies
-requests==2.31.0        # Weather API (Screen 2)
-docker==7.0.0           # Docker monitoring (Screen 3)
+# Desktop development with the Tkinter window. Keep in step with pyproject.toml.
+Pillow>=12.0,<14        # Image processing
+numpy>=2.1,<3           # RGB565 packing
+requests>=2.33.1,<3     # Weather API and public IP lookup
+docker>=7.1.0,<8        # Docker monitoring (7.0 breaks with requests 2.32 and later)

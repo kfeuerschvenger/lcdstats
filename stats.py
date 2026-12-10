@@ -1,293 +1,326 @@
 """
 Main application entry point.
 """
-import platform
-import time
+
+import argparse
 import logging
+import os
+import platform
 import signal
-from typing import Optional
-from PIL import Image, ImageDraw
+import sys
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 
-from devices.device import Device, ClosableDevice, ScreenTrackingDevice
-from screen_manager import ScreenManager
+from bootstrap import Providers, build_providers, build_screens
+from config.config import DISPLAY_MODES, Config, is_raspberry_pi, load_config
+from devices.device import ClosableDevice, Device, ScreenTrackingDevice
 from input_handler import InputHandler
-from config.config import hardware, app
 from logger import AppLogger, get_logger
+from rendering import FrameCache
+from screen_manager import ScreenManager
+from views.screen import ScreenContext
 
-from views.main_screen import MainScreen
-from views.secondary_screen import SecondaryScreen
-from views.third_screen import ThirdScreen
-from views.fourth_screen import FourthScreen
+logger = get_logger("Main")
 
-logger = get_logger('Main')
+# Seconds between two sends of an unchanged frame
+RESEND_INTERVAL = 1.0
 
+# Seconds between two updates of the heartbeat file that the container health check reads
+HEARTBEAT_INTERVAL = 1.0
 
-# --- Environment Check ---
-def is_raspberry_pi() -> bool:
-    """Check if the current platform is a Raspberry Pi."""
-    if platform.system() != "Linux":
-        return False
-    machine = platform.uname().machine
-    return machine.startswith(('arm', 'aarch', 'rpi'))
+# Names the file the main loop touches while it is alive. Unset, no heartbeat is written.
+HEARTBEAT_ENV = "LCDSTATS_HEARTBEAT_FILE"
 
+_heartbeat_warned = False
 
-IS_RASPBERRY = is_raspberry_pi()
-FRAME_DURATION = 1 / app.FPS
-
-# Global flag to signal shutdown
-shutdown_requested = False
+# Set by the signal handlers and by the window when it is closed
+shutdown = threading.Event()
 
 
-def signal_handler(sig, frame):
+def signal_handler(sig, frame) -> None:
     """Handle interrupt signals."""
-    global shutdown_requested
     logger.info("Interrupt signal received")
-    shutdown_requested = True
+    shutdown.set()
 
 
-def request_shutdown():
+def request_shutdown() -> None:
     """Request graceful shutdown (called by FakeDisplay)."""
-    global shutdown_requested
     logger.info("Shutdown requested by display")
-    shutdown_requested = True
+    shutdown.set()
 
 
-# --- Device Setup ---
+def resolve_display_type(requested: str) -> str:
+    """Turn ``auto`` into the display that fits this machine."""
+    if requested == "auto":
+        return "raspberry" if is_raspberry_pi() else "window"
+    return requested
+
+
 def setup_device(
-    input_handler_instance: InputHandler,
-    screen_manager_instance: ScreenManager,
-    display_type: str = "auto",
-    esp32_host: Optional[str] = None
+    config: Config,
+    display_type: str,
+    input_handler: InputHandler,
+    screen_manager: ScreenManager,
+    esp32_host: str | None = None,
 ) -> Device:
-    """Set up the display device based on the environment."""
-    if display_type == "auto":
-        display_type = "raspberry" if IS_RASPBERRY else "window"
-    
+    """Set up the display device for ``display_type``."""
+    hardware = config.hardware
     logger.info(f"Setting up {display_type} display")
 
     if display_type == "raspberry":
         from devices.ILI9163 import ILI9163
+
         logger.info(f"Initializing ILI9163 display ({hardware.SCREEN_WIDTH}x{hardware.SCREEN_HEIGHT})")
         return ILI9163(
+            spi_bus=hardware.SPI_BUS,
+            spi_device=hardware.SPI_DEVICE,
+            dc_pin=hardware.DC_PIN,
+            rst_pin=hardware.RST_PIN,
+            cs_pin=hardware.CS_PIN,
             width=hardware.SCREEN_WIDTH,
             height=hardware.SCREEN_HEIGHT,
-            rotation=hardware.SCREEN_ROTATE
+            rotation=hardware.SCREEN_ROTATE,
+            gpio_chip=hardware.GPIO_CHIP,
         )
 
-    elif display_type == "window":
+    if display_type == "window":
         import tkinter as tk
+
         from devices.fake_display import FakeDisplay
+
         logger.info("Initializing Tkinter simulation window")
         root = tk.Tk()
-        input_handler_instance.register_keybinding(root)
-        
+        input_handler.register_keybinding(root)
         return FakeDisplay(
-            hardware.SCREEN_WIDTH, 
-            hardware.SCREEN_HEIGHT, 
+            hardware.SCREEN_WIDTH,
+            hardware.SCREEN_HEIGHT,
             root,
-            on_close=request_shutdown
+            on_close=request_shutdown,
+            display_config=config.display,
         )
 
-    elif display_type == "esp32":
+    if display_type == "esp32":
         from devices.esp32_wifi_display import ESP32WiFiDisplay
-        from config.config import display as display_config
 
         if not esp32_host:
-            raise ValueError("ESP32 host address required for ESP32 display mode")
+            raise ValueError(
+                "ESP32 host address required for ESP32 display mode (--esp32-host or ESP32_HOST)"
+            )
 
         logger.info(f"Initializing ESP32 WiFi display at {esp32_host}")
-        
         device = ESP32WiFiDisplay(
             esp32_host,
-            port=display_config.ESP32_PORT,
+            port=config.display.ESP32_PORT,
             width=hardware.SCREEN_WIDTH,
-            height=hardware.SCREEN_HEIGHT
+            height=hardware.SCREEN_HEIGHT,
+            reconnect_indefinitely=config.display.ESP32_RECONNECT_INDEFINITELY,
+            chunk_size=config.display.ESP32_CHUNK_SIZE,
         )
 
-        # Setup callbacks
-        def on_request_next(last_screen: str):
+        def on_request_next(last_screen: str) -> None:
             logger.debug(f"ESP32 requested next screen (was: {last_screen})")
-            screen_manager_instance.handle_button_press()
+            screen_manager.request_next_screen()
 
-        def on_request_stop():
+        def on_request_stop() -> None:
             logger.debug("ESP32 requested stop sending")
 
         device.on_request_next_screen = on_request_next
         device.on_request_stop_sending = on_request_stop
-
         return device
 
-    else:
-        raise ValueError(f"Unsupported display type: {display_type}")
+    raise ValueError(f"Unsupported display type: {display_type}")
 
 
-# --- Main Loop ---
-def main_loop(device: Device, screen_manager: ScreenManager, display_type: str) -> None:
-    """Main loop for the application."""
-    global shutdown_requested
-    
+def touch_heartbeat(path: Path) -> None:
+    """Update the heartbeat file's modification time. A failure is logged once, never raised."""
+    global _heartbeat_warned
+    try:
+        path.touch()
+    except OSError as error:
+        if not _heartbeat_warned:
+            _heartbeat_warned = True
+            logger.warning(f"Cannot write the heartbeat file {path}: {error}")
+
+
+def main_loop(
+    device: Device,
+    screen_manager: ScreenManager,
+    config: Config,
+    display_type: str,
+    heartbeat_path: Path | None = None,
+) -> None:
+    """Run frames until shutdown is requested or the window closes."""
+    size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
+    frame_duration = 1 / config.app.FPS
+
     last_frame_time = time.monotonic()
     frame_count = 0
-    fps_timer = time.monotonic()
+    fps_timer = last_frame_time
+    frame_cache = FrameCache()
+    last_sent = float("-inf")
+    last_heartbeat = float("-inf")
 
-    logger.info(f"Starting main loop (target FPS: {app.FPS})")
+    logger.info(f"Starting main loop (target FPS: {config.app.FPS})")
 
     try:
-        while not shutdown_requested:
+        while not shutdown.is_set():
             if isinstance(device, ClosableDevice) and device.is_closed():
                 logger.info("Display window closed")
                 break
 
-            # Limit frame rate
-            now = time.monotonic()
-            elapsed = now - last_frame_time
-            if elapsed < FRAME_DURATION:
-                time.sleep(FRAME_DURATION - elapsed)
+            elapsed = time.monotonic() - last_frame_time
+            if elapsed < frame_duration:
+                time.sleep(frame_duration - elapsed)
 
             current_time = time.monotonic()
             delta_time = current_time - last_frame_time
             last_frame_time = current_time
 
-            # Prepare frame
-            frame = Image.new(
-                'RGBA',
-                (hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT),
-                (0, 0, 0, 0)
-            )
-            draw = ImageDraw.Draw(frame)
-
-            # Update and draw current screen
             screen_manager.update(delta_time)
-            screen_manager.draw(draw, frame)
+            frame, changed = frame_cache.compose(screen_manager, size)
 
             if isinstance(device, ScreenTrackingDevice):
-                screen_id = f"screen{screen_manager.current_index + 1}"
-                device.set_screen_id(screen_id)
+                device.set_screen_id(f"screen{screen_manager.current_index + 1}")
 
-            # Render to display
-            if not IS_RASPBERRY:
-                base = Image.new(
-                    'RGBA',
-                    (hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT),
-                    (0, 0, 0, 255)
-                )
-                final_image = Image.alpha_composite(base, frame)
-                device.display(final_image)
-            else:
+            # An unchanged frame is still handed over now and then: the ESP32 firmware drops the
+            # link after 30 s of silence, and a reconnected client has nothing on screen yet.
+            if changed or current_time - last_sent >= RESEND_INTERVAL:
                 device.display(frame)
-
-            if not IS_RASPBERRY or display_type == "window":
+                last_sent = current_time
+            if display_type == "window":
                 device.update()
 
-            # FPS counter (log every 5 seconds)
+            if heartbeat_path is not None and current_time - last_heartbeat >= HEARTBEAT_INTERVAL:
+                touch_heartbeat(heartbeat_path)
+                last_heartbeat = current_time
+
             frame_count += 1
             if current_time - fps_timer >= 5.0:
-                actual_fps = frame_count / (current_time - fps_timer)
-                logger.debug(f"Actual FPS: {actual_fps:.1f}")
+                logger.debug(f"Actual FPS: {frame_count / (current_time - fps_timer):.1f}")
                 frame_count = 0
                 fps_timer = current_time
 
-    except Exception as e:
-        logger.error(f"Error in main loop: {e}", exc_info=True)
+    except Exception as error:
+        # The caller logs the traceback once, with the fatal error
+        logger.error(f"Error in main loop: {error}")
         raise
 
 
-# --- Entry Point ---
-def main() -> None:
+def parse_args(argv: Sequence[str] | None, config: Config) -> argparse.Namespace:
+    """Parse the command line. Options default to the environment-derived configuration."""
+    parser = argparse.ArgumentParser(description="LCD Stats Display")
+    parser.add_argument(
+        "--display",
+        default=config.runtime.DISPLAY_MODE,
+        choices=DISPLAY_MODES,
+        help="Display type to use (default: DISPLAY_MODE or auto)",
+    )
+    parser.add_argument(
+        "--esp32-host",
+        default=config.runtime.ESP32_HOST or None,
+        help="ESP32 host IP address for WiFi display (default: ESP32_HOST)",
+    )
+    parser.add_argument("--debug", action="store_true", help="Enable debug logging")
+    parser.add_argument("--log-file", help="Also write logs to this rotating file")
+    args = parser.parse_args(argv)
+    if not args.esp32_host:
+        args.esp32_host = None
+    return args
+
+
+def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> None:
     """Main entry point for the application."""
-    global shutdown_requested
-    
-    import argparse
+    config = load_config(os.environ if env is None else env)
+    args = parse_args(argv, config)
 
-    parser = argparse.ArgumentParser(description='LCD Stats Display')
-    parser.add_argument(
-        '--display',
-        type=str,
-        default='auto',
-        choices=['auto', 'raspberry', 'window', 'esp32'],
-        help='Display type to use'
-    )
-    parser.add_argument(
-        '--esp32-host',
-        type=str,
-        help='ESP32 host IP address for WiFi display'
-    )
-    parser.add_argument(
-        '--debug',
-        action='store_true',
-        help='Enable debug logging'
-    )
-    args = parser.parse_args()
+    AppLogger.setup(level=logging.DEBUG if args.debug else logging.INFO, log_file=args.log_file)
 
-    # Setup logging
-    if args.debug:
-        AppLogger.setup(level=logging.DEBUG)
-        logger.info("Debug logging enabled")
-    else:
-        AppLogger.setup(level=logging.INFO)
+    display_type = resolve_display_type(args.display)
+    if display_type == "esp32" and not args.esp32_host:
+        logger.critical("ESP32 display mode needs a host: set ESP32_HOST or pass --esp32-host")
+        sys.exit(1)
 
-    # Register signal handlers
+    shutdown.clear()
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-    # Log startup info
+    use_gpio = display_type == "raspberry"
+
     logger.info("=" * 50)
     logger.info("LCD Stats Display Starting")
     logger.info("=" * 50)
-    logger.info(f"Display mode: {args.display}")
-    logger.info(f"Platform: {'Raspberry Pi' if IS_RASPBERRY else 'Desktop'}")
+    logger.info(f"Display mode: {display_type}")
+    logger.info(f"Data: {'simulated (demo)' if config.runtime.DEMO else 'real'}")
     logger.info(f"Python version: {platform.python_version()}")
-    
     if args.esp32_host:
         logger.info(f"ESP32 host: {args.esp32_host}")
+    for note in config.warnings():
+        logger.warning(note)
 
-    # Determine if we need GPIO
-    use_gpio = (args.display == 'raspberry' or (args.display == 'auto' and IS_RASPBERRY))
-
-    device = None
+    providers: Providers | None = None
+    input_handler: InputHandler | None = None
+    device: Device | None = None
+    heartbeat_file = (os.environ if env is None else env).get(HEARTBEAT_ENV)
+    exit_code = 0
     try:
-        # Initialize input handler
         logger.info("Initializing input handler")
-        input_handler_instance = InputHandler(IS_RASPBERRY, use_gpio=use_gpio)
+        input_handler = InputHandler(config.app, config.hardware, use_gpio=use_gpio)
 
-        # Initialize screens
-        logger.info("Initializing screens")
-        screens = [
-            MainScreen(IS_RASPBERRY, hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT),
-            SecondaryScreen(IS_RASPBERRY, hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT),
-            ThirdScreen(IS_RASPBERRY, hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT),
-            FourthScreen(IS_RASPBERRY, hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT)
-        ]
+        logger.info("Initializing providers and screens")
+        providers = build_providers(config)
+        screens = build_screens(ScreenContext.create(config), providers)
+        providers.start()
 
-        # Initialize screen manager
-        logger.info("Initializing screen manager")
-        screen_manager = ScreenManager(screens, input_handler_instance)
+        screen_manager = ScreenManager(screens, input_handler, config.app, config.visual)
+        device = setup_device(config, display_type, input_handler, screen_manager, args.esp32_host)
 
-        # Setup device
-        device = setup_device(input_handler_instance, screen_manager, args.display, args.esp32_host)
-        
         logger.info("Device setup complete")
-        logger.info("=" * 50)
-        
-        # Run main loop
-        main_loop(device, screen_manager, args.display)
-        
+        heartbeat_path = Path(heartbeat_file) if heartbeat_file else None
+        main_loop(device, screen_manager, config, display_type, heartbeat_path)
+
     except KeyboardInterrupt:
-        logger.info("")
         logger.info("Keyboard interrupt received, shutting down...")
-    except Exception as e:
-        logger.critical(f"Fatal error: {e}", exc_info=True)
-        import traceback
-        traceback.print_exc()
+    except Exception as error:
+        logger.critical(f"Fatal error: {error}", exc_info=True)
+        exit_code = 1
     finally:
-        if device:
-            logger.info("Cleaning up device")
+        _shutdown(device, input_handler, providers)
+
+    if exit_code:
+        sys.exit(exit_code)
+
+
+def _shutdown(device: Device | None, input_handler: InputHandler | None, providers: Providers | None) -> None:
+    """
+    Release everything. Each step runs even if an earlier one fails.
+
+    The display goes first: Docker sends SIGKILL ten seconds after SIGTERM, and the screen must be
+    blank by then. Providers come last and are only signalled, their threads are daemons.
+    """
+    if device:
+        logger.info("Cleaning up device")
+        try:
             device.clear()
+        except Exception:
+            logger.exception("Could not clear the display")
+        try:
             device.close()
-        
-        logger.info("=" * 50)
-        logger.info("LCD Stats Display Stopped")
-        logger.info("=" * 50)
+        except Exception:
+            logger.exception("Could not close the display")
+    if input_handler:
+        try:
+            input_handler.close()
+        except Exception:
+            logger.exception("Could not close the input handler")
+    if providers:
+        try:
+            providers.stop()
+        except Exception:
+            logger.exception("Could not stop the providers")
+
+    logger.info("LCD Stats Display Stopped")
 
 
 if __name__ == "__main__":

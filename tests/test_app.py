@@ -1,0 +1,317 @@
+"""Application entry point: exit codes, shutdown order and the main loop's frame handling."""
+
+import signal
+import threading
+import time
+from dataclasses import replace
+
+import pytest
+
+import stats
+from bootstrap import Providers
+from config.config import load_config
+from devices.device import Device
+from providers.poller import Poller
+
+ENV = {"LCDSTATS_DEMO": "true"}
+
+
+class RecordingDevice(Device):
+    def __init__(self, events=None):
+        super().__init__(128, 128)
+        self.events = [] if events is None else events
+        self.frames = []
+
+    def display(self, image):
+        self.frames.append(image)
+
+    def clear(self):
+        self.events.append("clear")
+
+    def close(self):
+        self.events.append("close")
+
+
+@pytest.fixture
+def handlers(monkeypatch):
+    """Keep the test process's signal handlers and logging untouched, and record what main installs."""
+    installed = {}
+    monkeypatch.setattr(stats.signal, "signal", lambda sig, handler: installed.__setitem__(sig, handler))
+    monkeypatch.setattr(stats.AppLogger, "setup", lambda **kwargs: None)
+    stats.shutdown.clear()
+    yield installed
+    stats.shutdown.clear()
+
+
+def stub_providers(monkeypatch):
+    """Replace build_providers with the real demo providers, recording every stop call."""
+    real = stats.build_providers
+    stops = []
+
+    def build(config):
+        providers = real(config)
+        providers.stop = lambda timeout=0.25: stops.append(timeout)
+        return providers
+
+    monkeypatch.setattr(stats, "build_providers", build)
+    return stops
+
+
+class TestExitCode:
+    def test_a_fatal_error_cleans_up_and_then_exits_non_zero(self, handlers, monkeypatch):
+        device = RecordingDevice()
+        stops = stub_providers(monkeypatch)
+        monkeypatch.setattr(stats, "setup_device", lambda *args, **kwargs: device)
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("display failed")
+
+        monkeypatch.setattr(stats, "main_loop", boom)
+
+        with pytest.raises(SystemExit) as exit_info:
+            stats.main(["--display", "window"], ENV)
+
+        assert exit_info.value.code == 1
+        assert device.events == ["clear", "close"]
+        assert len(stops) == 1
+
+    def test_a_setup_failure_still_stops_the_providers_and_exits_non_zero(self, handlers, monkeypatch):
+        stops = stub_providers(monkeypatch)
+
+        def refuse(*args, **kwargs):
+            raise ValueError("no display")
+
+        monkeypatch.setattr(stats, "setup_device", refuse)
+
+        with pytest.raises(SystemExit) as exit_info:
+            stats.main(["--display", "window"], ENV)
+
+        assert exit_info.value.code == 1
+        assert len(stops) == 1
+
+    def test_a_clean_run_returns_normally(self, handlers, monkeypatch):
+        device = RecordingDevice()
+        monkeypatch.setattr(stats, "setup_device", lambda *args, **kwargs: device)
+        monkeypatch.setattr(stats, "main_loop", lambda *args, **kwargs: None)
+
+        stats.main(["--display", "window"], ENV)
+
+        assert device.events == ["clear", "close"]
+
+    def test_a_keyboard_interrupt_is_not_an_error(self, handlers, monkeypatch):
+        device = RecordingDevice()
+        monkeypatch.setattr(stats, "setup_device", lambda *args, **kwargs: device)
+
+        def interrupted(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(stats, "main_loop", interrupted)
+
+        stats.main(["--display", "window"], ENV)
+
+        assert device.events == ["clear", "close"]
+
+    def test_sigterm_ends_the_loop_through_the_normal_shutdown(self, handlers, monkeypatch):
+        device = RecordingDevice()
+        monkeypatch.setattr(stats, "setup_device", lambda *args, **kwargs: device)
+
+        def deliver_sigterm(*args, **kwargs):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            assert stats.shutdown.is_set()
+
+        monkeypatch.setattr(stats, "main_loop", deliver_sigterm)
+
+        stats.main(["--display", "window"], ENV)  # returns, so the exit code is 0
+
+        assert signal.SIGINT in handlers
+        assert device.events == ["clear", "close"]
+
+
+class TestEsp32Host:
+    def test_esp32_mode_without_a_host_fails_fast(self, handlers, monkeypatch):
+        def unexpected(config):
+            raise AssertionError("nothing should be built before the host is checked")
+
+        monkeypatch.setattr(stats, "build_providers", unexpected)
+
+        with pytest.raises(SystemExit) as exit_info:
+            stats.main(["--display", "esp32"], {**ENV, "ESP32_HOST": ""})
+
+        assert exit_info.value.code == 1
+
+    def test_other_modes_do_not_need_a_host(self, handlers, monkeypatch):
+        device = RecordingDevice()
+        monkeypatch.setattr(stats, "setup_device", lambda *args, **kwargs: device)
+        monkeypatch.setattr(stats, "main_loop", lambda *args, **kwargs: None)
+
+        stats.main(["--display", "window"], {**ENV, "ESP32_HOST": ""})
+
+        assert device.events == ["clear", "close"]
+
+    def test_setup_device_rejects_esp32_without_a_host(self):
+        config = load_config(ENV)
+        with pytest.raises(ValueError, match="ESP32 host"):
+            stats.setup_device(config, "esp32", None, None, None)  # type: ignore[arg-type]
+
+    def test_setup_device_rejects_an_unknown_display(self):
+        with pytest.raises(ValueError, match="Unsupported"):
+            stats.setup_device(load_config(ENV), "hologram", None, None)  # type: ignore[arg-type]
+
+
+class TestShutdown:
+    def test_the_display_is_cleared_before_the_providers_are_stopped(self):
+        order = []
+
+        class Input:
+            def close(self):
+                order.append("input")
+
+        class Source:
+            def stop(self, timeout):
+                order.append(("providers", timeout))
+
+        providers = Providers(metrics=Source(), weather=Source(), containers=Source())  # type: ignore[arg-type]
+        stats._shutdown(RecordingDevice(order), Input(), providers)  # type: ignore[arg-type]
+
+        assert order[:3] == ["clear", "close", "input"]
+        assert [entry[0] for entry in order[3:]] == ["providers"] * 3
+        assert all(entry[1] <= 0.5 for entry in order[3:])  # three sources stay well under Docker's 10 s
+
+    def test_every_step_runs_even_if_an_earlier_one_fails(self):
+        ran = []
+
+        class BrokenDevice(Device):
+            def clear(self):
+                ran.append("clear")
+                raise OSError("bus error")
+
+            def close(self):
+                ran.append("close")
+                raise OSError("bus error")
+
+        class BrokenInput:
+            def close(self):
+                ran.append("input")
+                raise RuntimeError("gpio")
+
+        class BrokenProviders:
+            def stop(self):
+                ran.append("providers")
+                raise RuntimeError("thread")
+
+        stats._shutdown(BrokenDevice(1, 1), BrokenInput(), BrokenProviders())  # type: ignore[arg-type]
+
+        assert ran == ["clear", "close", "input", "providers"]
+
+    def test_a_poller_stuck_in_a_request_does_not_hold_the_shutdown(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def stuck() -> float:
+            started.set()
+            release.wait(10)
+            return 1.0
+
+        poller = Poller("stuck", stuck)
+        poller.start()
+        assert started.wait(2.0)
+        try:
+            begin = time.monotonic()
+            poller.stop(0.1)
+            assert time.monotonic() - begin < 1.0
+        finally:
+            release.set()
+
+
+class FakeManager:
+    """Just enough of a screen manager for the main loop."""
+
+    current_index = 0
+
+    def __init__(self, key, updates_before_shutdown=20):
+        self.key = key
+        self.updates = 0
+        self.draws = 0
+        self.limit = updates_before_shutdown
+
+    def update(self, delta):
+        self.updates += 1
+        if self.updates >= self.limit:
+            stats.shutdown.set()
+
+    def cache_key(self):
+        if callable(self.key):
+            return self.key(self.updates)
+        return self.key
+
+    def draw(self, draw, image):
+        self.draws += 1
+
+
+class TestMainLoop:
+    @pytest.fixture
+    def fast_config(self):
+        config = load_config(ENV)
+        return replace(config, app=replace(config.app, FPS=1000))
+
+    @pytest.fixture(autouse=True)
+    def clean_shutdown_flag(self):
+        stats.shutdown.clear()
+        yield
+        stats.shutdown.clear()
+
+    def test_an_unchanged_screen_is_composed_and_sent_once(self, fast_config, monkeypatch):
+        monkeypatch.setattr(stats, "RESEND_INTERVAL", 1000.0)
+        manager, device = FakeManager(("static",)), RecordingDevice()
+
+        stats.main_loop(device, manager, fast_config, "esp32")
+
+        assert manager.updates == 20  # the loop ran to the end
+        assert manager.draws == 1
+        assert len(device.frames) == 1
+
+    def test_an_unchanged_frame_is_resent_after_the_resend_interval(self, fast_config, monkeypatch):
+        monkeypatch.setattr(stats, "RESEND_INTERVAL", 0.0)
+        manager, device = FakeManager(("static",)), RecordingDevice()
+
+        stats.main_loop(device, manager, fast_config, "esp32")
+
+        assert manager.draws == 1  # composed once
+        assert len(device.frames) == manager.updates  # but handed to the device for the keepalive
+
+    def test_a_changing_key_composes_and_sends_every_frame(self, fast_config, monkeypatch):
+        monkeypatch.setattr(stats, "RESEND_INTERVAL", 1000.0)
+        manager, device = FakeManager(lambda updates: ("tick", updates)), RecordingDevice()
+
+        stats.main_loop(device, manager, fast_config, "esp32")
+
+        assert manager.draws == manager.updates
+        assert len(device.frames) == manager.updates
+
+    def test_a_screen_without_a_key_is_never_reused(self, fast_config, monkeypatch):
+        monkeypatch.setattr(stats, "RESEND_INTERVAL", 1000.0)
+        manager, device = FakeManager(None), RecordingDevice()
+
+        stats.main_loop(device, manager, fast_config, "esp32")
+
+        assert manager.draws == manager.updates
+        assert len(device.frames) == manager.updates
+
+    def test_the_heartbeat_file_is_touched_and_throttled(self, fast_config, monkeypatch, tmp_path):
+        monkeypatch.setattr(stats, "HEARTBEAT_INTERVAL", 1000.0)
+        touches = []
+        real_touch = stats.touch_heartbeat
+        monkeypatch.setattr(stats, "touch_heartbeat", lambda path: (touches.append(path), real_touch(path)))
+        heartbeat = tmp_path / "heartbeat"
+
+        stats.main_loop(RecordingDevice(), FakeManager(("k",)), fast_config, "esp32", heartbeat)
+
+        assert heartbeat.exists()
+        assert touches == [heartbeat]
+
+    def test_an_unwritable_heartbeat_does_not_stop_the_loop(self, fast_config, tmp_path):
+        manager = FakeManager(("k",))
+
+        stats.main_loop(RecordingDevice(), manager, fast_config, "esp32", tmp_path / "missing" / "heartbeat")
+
+        assert manager.updates == 20

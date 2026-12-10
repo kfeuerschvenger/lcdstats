@@ -1,19 +1,37 @@
 """
-ESP32 WiFi Display client with robust protocol implementation.
+ESP32 WiFi display client.
+
+Threads and ownership:
+
+* the supervisor thread is the only place that opens connections, with backoff;
+* each connection has its own receiver thread, response queue and generation, so a late
+  event from an old connection can never tear down a new one;
+* one sender thread transmits the most recent frame, so a slow link drops frames instead
+  of stalling the render loop.
+
+The protocol has no authentication: anyone who can reach the port can draw on the display,
+so keep the ESP32 on a trusted network.
 """
-import socket
+
+import contextlib
 import json
+import logging
+import select
+import socket
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from queue import Empty, Queue
+from typing import Any
+
 from PIL import Image
-import numpy as np
-from typing import Optional, Callable, Dict, Any
-from queue import Queue, Empty
 
 from devices.device import Device
 from logger import get_logger
+from utils.rgb565 import pack_rgb565, rgb565_to_bytes
 
-logger = get_logger('ESP32')
+logger = get_logger("ESP32")
 
 # Protocol constants
 CODE_OK = 0
@@ -24,21 +42,54 @@ CODE_INTERNAL_ERROR = 4
 
 # Timeouts and retry configuration
 HANDSHAKE_TIMEOUT = 5.0
+MAX_LINE_BYTES = 4096  # the handshake is a short JSON object, anything longer is not the firmware
 READY_TIMEOUT = 10.0
 ACK_TIMEOUT = 10.0
+IO_TIMEOUT = 10.0  # applies to connect, send and the handshake read, never to the receiver poll
+RECEIVE_POLL = 1.0
+RETRY_DELAY = 0.5
 MAX_RETRIES = 3
 CHUNK_SIZE = 4096
 
+# The firmware drops to DISCONNECTED after 30 s without data (CONNECTION_TIMEOUT in config.h),
+# so an unchanged frame is still resent at this interval.
+KEEPALIVE_SECONDS = 5.0
+
 # Reconnection backoff
 RECONNECT_DELAYS = [1.0, 2.0, 5.0, 10.0, 15.0]
+MIN_RECONNECT_DELAY = 0.5  # floor for the wait after any lost connection or failed attempt
+STABLE_CONNECTION_SECONDS = 5.0  # a connection must last this long before the backoff resets
+
+# Upper bound for joining every thread in close()
+# Time to deliver the final clear frame. With the join below it stays well under Docker's 10 s grace.
+CLOSE_FLUSH_SECONDS = 3.0
+CLOSE_JOIN_SECONDS = 2.0
 
 # Logging throttle
 VERBOSE_LOG_DURATION = 300.0  # 5 minutes of verbose logging
-QUIET_LOG_INTERVAL = 3600.0   # Log every 1 hour when quiet
+QUIET_LOG_INTERVAL = 3600.0  # Log every 1 hour when quiet
+
+Connector = Callable[[str, int, float], socket.socket]
+
+
+def default_connector(host: str, port: int, timeout: float) -> socket.socket:
+    """Open a TCP connection."""
+    return socket.create_connection((host, port), timeout=timeout)
+
+
+@dataclass(eq=False)
+class _Connection:
+    """One live connection. Identity, not equality, tells connections apart."""
+
+    sock: socket.socket
+    generation: int
+    width: int
+    height: int
+    responses: Queue = field(default_factory=Queue)
 
 
 class ESP32WiFiDisplay(Device):
-    """WiFi display client for ESP32 with robust protocol implementation."""
+    """WiFi display client for the ESP32 firmware."""
 
     def __init__(
         self,
@@ -46,467 +97,547 @@ class ESP32WiFiDisplay(Device):
         port: int = 8080,
         width: int = 128,
         height: int = 128,
-        reconnect_indefinitely: bool = True
+        reconnect_indefinitely: bool = True,
+        chunk_size: int = CHUNK_SIZE,
+        connector: Connector = default_connector,
     ):
+        """Start connecting in the background. ``display`` never blocks on the network."""
         super().__init__(width, height)
         self.host = host
         self.port = port
-
-        # Connection state
-        self.socket: Optional[socket.socket] = None
-        self.connected = False
-        self.handshake_done = False
-
-        # Device capabilities from handshake
-        self.device_width: Optional[int] = None
-        self.device_height: Optional[int] = None
-        self.device_format: Optional[str] = None
-        self.device_endianness: Optional[str] = None
-
-        # Threading
-        self.receiver_thread: Optional[threading.Thread] = None
-        self.running = False
-        self.send_lock = threading.Lock()
-
-        # Response handling
-        self.response_queue: Queue = Queue()
-        self.pending_responses: Dict[str, threading.Event] = {}
-
-        # Callbacks
-        self.on_request_next_screen: Optional[Callable[[str], None]] = None
-        self.on_request_stop_sending: Optional[Callable[[], None]] = None
-
-        # Reconnection management
-        self.reconnect_attempt = 0
-        self.last_screen_id = "screen1"
+        self.chunk_size = chunk_size
         self.reconnect_indefinitely = reconnect_indefinitely
-        self.first_connection_time = time.time()
-        self.last_verbose_log = time.time()
-        self.last_quiet_log = time.time()
+        self._connector = connector
 
-        # Connection stability tracking
+        # Callbacks, invoked on the receiver thread
+        self.on_request_next_screen: Callable[[str], None] | None = None
+        self.on_request_stop_sending: Callable[[], None] | None = None
+
+        self.last_screen_id = "screen1"
         self.successful_sends = 0
         self.failed_sends = 0
-        self.last_successful_send = 0
+
+        self._conn: _Connection | None = None
+        self._conn_lock = threading.Lock()
+        self._generation = 0
+        self._closed = threading.Event()
+        self._wake = threading.Event()  # set when the connection is lost
+
+        # Latest frame handoff between display() and the sender thread
+        self._cond = threading.Condition()
+        self._submitted: tuple[bytes, str] | None = None
+        self._submitted_at = 0.0
+        self._pending: tuple[bytes, str] | None = None
+        self._sending = False
+
+        self._started = time.monotonic()
+        self._last_quiet_log = self._started
 
         logger.info(f"Initializing ESP32 WiFi Display client for {host}:{port}")
+        self._supervisor = threading.Thread(target=self._supervise, name="esp32-supervisor", daemon=True)
+        self._sender = threading.Thread(target=self._sender_loop, name="esp32-sender", daemon=True)
+        self._threads = [self._supervisor, self._sender]
+        # Both threads are listed before either runs, so a pruning supervisor never sees an unstarted one
+        self._sender.start()
+        self._supervisor.start()
 
-        # Start connection
-        if not self._connect():
-            logger.warning("Initial connection failed. Starting reconnect loop...")
-            threading.Thread(target=self._reconnect_loop, daemon=True).start()
+    # =========================================================================
+    # CONNECTION STATE
+    # =========================================================================
 
-    def _should_log_verbose(self) -> bool:
-        """Determine if we should log verbosely or throttle logs."""
-        elapsed = time.time() - self.first_connection_time
-        return elapsed < VERBOSE_LOG_DURATION
+    @property
+    def connected(self) -> bool:
+        """True while a handshaken connection is open."""
+        return self._conn is not None
 
-    def _log_connection_attempt(self, message: str, level: str = "info"):
-        """Log connection attempts with throttling after initial period."""
-        now = time.time()
+    @property
+    def handshake_done(self) -> bool:
+        """True while a handshaken connection is open."""
+        return self._conn is not None
 
-        if self._should_log_verbose():
-            # Verbose logging for first 5 minutes
-            if level == "debug":
-                logger.debug(message)
-            elif level == "info":
-                logger.info(message)
-            elif level == "warning":
-                logger.warning(message)
-            elif level == "error":
-                logger.error(message)
-            self.last_verbose_log = now
-        else:
-            # Quiet mode: log every hour
-            if now - self.last_quiet_log >= QUIET_LOG_INTERVAL:
-                logger.info(f"Still attempting reconnection (attempt {self.reconnect_attempt + 1})")
-                self.last_quiet_log = now
+    @property
+    def device_width(self) -> int | None:
+        """Width reported by the firmware."""
+        conn = self._conn
+        return conn.width if conn else None
+
+    @property
+    def device_height(self) -> int | None:
+        """Height reported by the firmware."""
+        conn = self._conn
+        return conn.height if conn else None
+
+    def _current(self) -> _Connection | None:
+        with self._conn_lock:
+            return self._conn
+
+    def _is_current(self, conn: _Connection) -> bool:
+        with self._conn_lock:
+            return self._conn is conn
+
+    def _log_attempt(self, message: str, level: int = logging.INFO) -> None:
+        """Log connection attempts verbosely at first, then once an hour."""
+        now = time.monotonic()
+        if now - self._started < VERBOSE_LOG_DURATION:
+            logger.log(level, message)
+        elif now - self._last_quiet_log >= QUIET_LOG_INTERVAL:
+            logger.info("Still attempting to reach the ESP32")
+            self._last_quiet_log = now
+
+    # =========================================================================
+    # SUPERVISOR
+    # =========================================================================
+
+    def _supervise(self) -> None:
+        """
+        Keep a connection open: connect, wait until it is lost, back off, repeat.
+
+        The backoff grows with every failed attempt and every connection lost, and only resets
+        once a connection has stayed up for ``STABLE_CONNECTION_SECONDS``. A lost connection is
+        never retried sooner than ``MIN_RECONNECT_DELAY``, so a firmware that accepts and hangs up
+        cannot be hammered.
+        """
+        attempt = 0
+        connected_at: float | None = None
+        while not self._closed.is_set():
+            try:
+                if self._current() is None:
+                    if connected_at is not None:
+                        if time.monotonic() - connected_at >= STABLE_CONNECTION_SECONDS:
+                            attempt = 0
+                        connected_at = None
+                    elif self._connect():
+                        connected_at = time.monotonic()
+                        continue
+                    elif not self.reconnect_indefinitely:
+                        logger.info("Stopped reconnection attempts")
+                        return
+                    step = RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)]
+                    delay = max(MIN_RECONNECT_DELAY, step)
+                    attempt += 1
+                    self._log_attempt(f"Reconnecting in {delay:.1f}s (attempt {attempt})")
+                    if self._closed.wait(delay):
+                        return
+                    continue
+                self._wake.wait()
+                self._wake.clear()
+            except Exception:
+                # Last resort: without a supervisor the display would never reconnect
+                logger.exception("Unexpected error in the ESP32 supervisor")
+                if self._closed.wait(max(MIN_RECONNECT_DELAY, RECONNECT_DELAYS[-1])):
+                    return
 
     def _connect(self) -> bool:
-        """Establish connection to ESP32 and wait for handshake."""
+        """Open a connection, validate the handshake and start its receiver."""
+        self._log_attempt(f"Connecting to ESP32 at {self.host}:{self.port}")
         try:
-            self._log_connection_attempt(f"Connecting to ESP32 at {self.host}:{self.port}")
+            sock = self._connector(self.host, self.port, HANDSHAKE_TIMEOUT)
+        except (OSError, ValueError, OverflowError) as error:
+            # A malformed host raises UnicodeError (a ValueError), a port out of range OverflowError
+            self._log_attempt(f"Connection failed: {error}", logging.WARNING)
+            return False
 
-            self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.socket.settimeout(HANDSHAKE_TIMEOUT)
-
+        try:
             try:
-                self.socket.connect((self.host, self.port))
-            except (ConnectionRefusedError, socket.timeout, OSError) as e:
-                self._log_connection_attempt(f"Connection refused or timeout: {e}", "warning")
-                self._disconnect()
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                logger.debug("TCP_NODELAY not supported on this socket")
+            buffer = bytearray()
+            handshake = self._read_handshake(sock, buffer)
+            if handshake is None:
+                sock.close()
                 return False
-
-            # Wait for handshake
-            if not self._receive_handshake():
-                self._log_connection_attempt("Handshake failed", "error")
-                self._disconnect()
-                return False
-
-            # Start receiver thread
-            self.running = True
-            self.receiver_thread = threading.Thread(target=self._receiver_loop, daemon=True)
-            self.receiver_thread.start()
-
-            self.connected = True
-            self.reconnect_attempt = 0
-            self.successful_sends = 0
-            self.failed_sends = 0
-
-            logger.info(f"Connected successfully - Device: {self.device_width}x{self.device_height} {self.device_format} {self.device_endianness}")
-            return True
-
-        except Exception as e:
-            self._log_connection_attempt(f"Connection failed: {e}", "error")
-            self._disconnect()
+            sock.settimeout(IO_TIMEOUT)
+        except (OSError, ValueError) as error:
+            self._log_attempt(f"Handshake failed: {error}", logging.ERROR)
+            sock.close()
             return False
 
-    def _receive_handshake(self) -> bool:
-        """Receive and parse handshake from ESP32."""
-        try:
-            line = self._read_line(timeout=HANDSHAKE_TIMEOUT)
-            if not line:
-                self._log_connection_attempt("No handshake received", "error")
+        with self._conn_lock:
+            if self._closed.is_set():
+                sock.close()
                 return False
+            self._generation += 1
+            conn = _Connection(sock, self._generation, handshake["width"], handshake["height"])
+            self._conn = conn
 
-            data = json.loads(line)
+        receiver = threading.Thread(
+            target=self._receiver_loop,
+            args=(conn, buffer),
+            name=f"esp32-receiver-{conn.generation}",
+            daemon=True,
+        )
+        # Receivers of finished connections would otherwise pile up for as long as the client lives
+        self._threads = [t for t in self._threads if t.is_alive()] + [receiver]
+        receiver.start()
 
-            if data.get("status") != "ready" or data.get("code") != CODE_OK:
-                self._log_connection_attempt(f"Invalid handshake: {data}", "error")
-                return False
+        self.successful_sends = 0
+        self.failed_sends = 0
+        logger.info(f"Connected: device {conn.width}x{conn.height} RGB565 little-endian")
+        return True
 
-            self.device_width = data.get("width")
-            self.device_height = data.get("height")
-            self.device_format = data.get("format")
-            self.device_endianness = data.get("endianness")
-
-            if not all([self.device_width, self.device_height, self.device_format, self.device_endianness]):
-                logger.error("Incomplete handshake data")
-                return False
-
-            self.handshake_done = True
-            logger.debug("Handshake completed successfully")
-            return True
-
-        except json.JSONDecodeError as e:
-            logger.error(f"Handshake JSON parse error: {e}")
-            return False
-        except Exception as e:
-            logger.error(f"Handshake error: {e}")
-            return False
-
-    def _read_line(self, timeout: float = 5.0) -> Optional[str]:
-        """Read a complete line terminated by \\n."""
-        if not self.socket:
+    def _read_handshake(self, sock: socket.socket, buffer: bytearray) -> dict[str, Any] | None:
+        """Read and validate the firmware's ready message."""
+        sock.settimeout(HANDSHAKE_TIMEOUT)
+        line = self._read_line(sock, buffer)
+        if not line:
+            self._log_attempt("No handshake received", logging.ERROR)
             return None
 
-        try:
-            self.socket.settimeout(timeout)
-            buffer = b""
-
-            while True:
-                chunk = self.socket.recv(1)
-                if not chunk:
-                    return None
-
-                buffer += chunk
-                if chunk == b'\n':
-                    return buffer.decode('utf-8').strip()
-
-        except socket.timeout:
-            self._log_connection_attempt("Read line timeout", "warning")
-            return None
-        except Exception as e:
-            logger.error(f"Read line error: {e}")
-            return None
-
-    def _receiver_loop(self) -> None:
-        """Background thread that receives and processes responses from ESP32."""
-        buffer = ""
-        consecutive_errors = 0
-        max_consecutive_errors = 5
-
-        logger.debug("Receiver thread started")
-
-        while self.running and self.socket:
-            try:
-                self.socket.settimeout(1.0)
-                chunk = self.socket.recv(1024)
-
-                if not chunk:
-                    logger.warning("Connection closed by ESP32")
-                    self._handle_disconnect()
-                    break
-
-                # Reset error counter on successful receive
-                consecutive_errors = 0
-
-                buffer += chunk.decode('utf-8')
-
-                # Process complete lines
-                while '\n' in buffer:
-                    line, buffer = buffer.split('\n', 1)
-                    line = line.strip()
-
-                    if line:
-                        self._process_response(line)
-
-            except socket.timeout:
-                # Timeout is normal, just continue
-                consecutive_errors = 0
-                continue
-            except Exception as e:
-                consecutive_errors += 1
-                if consecutive_errors >= max_consecutive_errors:
-                    logger.error(f"Too many consecutive receiver errors ({consecutive_errors}): {e}")
-                    self._handle_disconnect()
-                    break
-
-        logger.debug("Receiver thread stopped")
-
-    def _process_response(self, line: str) -> None:
-        """Process a JSON response line from ESP32."""
         try:
             data = json.loads(line)
-            logger.debug(f"Received from ESP32: {data.get('status', 'unknown')}")
-
-            # Handle commands from ESP32
-            command = data.get("command")
-            if command == "REQUEST_NEXT_SCREEN":
-                last = data.get("last", "")
-                logger.debug(f"ESP32 requested next screen (last: {last})")
-                if self.on_request_next_screen:
-                    threading.Thread(target=self.on_request_next_screen, args=(last,), daemon=True).start()
-                return
-
-            elif command == "REQUEST_STOP_SENDING":
-                logger.debug("ESP32 requested stop sending")
-                if self.on_request_stop_sending:
-                    threading.Thread(target=self.on_request_stop_sending, daemon=True).start()
-                return
-
-            # Handle status responses
-            status = data.get("status")
-            if status:
-                self.response_queue.put(data)
-
-                # Signal waiting threads
-                for key, event in list(self.pending_responses.items()):
-                    if status in key:
-                        event.set()
-
-        except json.JSONDecodeError as e:
-            logger.warning(f"JSON parse error: {line[:50]}... - {e}")
-        except Exception as e:
-            logger.error(f"Response processing error: {e}")
-
-    def _wait_for_response(self, expected_status: str, timeout: float) -> Optional[Dict[str, Any]]:
-        """Wait for a specific response from ESP32."""
-        event_key = f"{expected_status}_{time.time()}"
-        event = threading.Event()
-        self.pending_responses[event_key] = event
-
-        try:
-            if event.wait(timeout):
-                # Get response from queue
-                start = time.time()
-                while time.time() - start < 1.0:
-                    try:
-                        response = self.response_queue.get(timeout=0.1)
-                        if response.get("status") == expected_status:
-                            return response
-                    except Empty:
-                        continue
-
-            logger.warning(f"Timeout waiting for {expected_status}")
+        except json.JSONDecodeError as error:
+            logger.error(f"Handshake JSON parse error: {error}")
             return None
 
+        if not isinstance(data, dict) or data.get("status") != "ready" or data.get("code") != CODE_OK:
+            self._log_attempt(f"Invalid handshake: {data}", logging.ERROR)
+            return None
+
+        width, height = data.get("width"), data.get("height")
+        if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0):
+            logger.error("Handshake has no usable display size")
+            return None
+        if data.get("format") != "RGB565" or data.get("endianness") != "little":
+            logger.error(f"Unsupported pixel format {data.get('format')} {data.get('endianness')}")
+            return None
+        if (width, height) != (self.width, self.height):
+            logger.warning(
+                f"Device is {width}x{height}, frames will be resized from {self.width}x{self.height}"
+            )
+        return {"width": width, "height": height}
+
+    @staticmethod
+    def _read_line(
+        sock: socket.socket,
+        buffer: bytearray,
+        timeout: float = HANDSHAKE_TIMEOUT,
+        max_length: int = MAX_LINE_BYTES,
+    ) -> str | None:
+        """
+        Read one newline-terminated line, keeping any bytes after it in ``buffer``.
+
+        ``timeout`` bounds the whole read, not each receive, so a peer that trickles bytes cannot
+        hold the connection attempt open. A line longer than ``max_length`` bytes is refused.
+        """
+        deadline = time.monotonic() + timeout
+        while b"\n" not in buffer:
+            if len(buffer) > max_length:
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                sock.settimeout(remaining)
+                chunk = sock.recv(1024)
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            buffer.extend(chunk)
+        line, _, rest = bytes(buffer).partition(b"\n")
+        if len(line) > max_length:
+            return None
+        buffer[:] = rest
+        return line.decode("utf-8", errors="replace").strip()
+
+    # =========================================================================
+    # RECEIVER
+    # =========================================================================
+
+    def _receiver_loop(self, conn: _Connection, buffer: bytearray) -> None:
+        """Receive responses for one connection until it ends."""
+        logger.debug(f"Receiver {conn.generation} started")
+        try:
+            self._dispatch_lines(conn, buffer)
+            while not self._closed.is_set() and self._is_current(conn):
+                # select keeps the receive poll from touching the socket timeout that send relies on
+                readable, _, _ = select.select([conn.sock], [], [], RECEIVE_POLL)
+                if not readable:
+                    continue
+                chunk = conn.sock.recv(4096)
+                if not chunk:
+                    if self._is_current(conn):
+                        logger.warning("Connection closed by ESP32")
+                    break
+                buffer.extend(chunk)
+                self._dispatch_lines(conn, buffer)
+        except (OSError, ValueError) as error:
+            if self._is_current(conn):
+                logger.warning(f"Receiver error: {error}")
         finally:
-            del self.pending_responses[event_key]
+            self._connection_lost(conn)
+            logger.debug(f"Receiver {conn.generation} stopped")
 
-    def _disconnect(self) -> None:
-        """Close connection and cleanup."""
-        self.connected = False
-        self.handshake_done = False
-        self.running = False
+    def _dispatch_lines(self, conn: _Connection, buffer: bytearray) -> None:
+        """Process every complete line in the buffer."""
+        while b"\n" in buffer:
+            raw, _, rest = bytes(buffer).partition(b"\n")
+            buffer[:] = rest
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                self._process_response(conn, line)
 
-        if self.socket:
-            try:
-                self.socket.close()
-            except Exception as e:
-                logger.debug(f"Error closing socket: {e}")
-            self.socket = None
+    def _process_response(self, conn: _Connection, line: str) -> None:
+        """Handle a JSON line: firmware commands run callbacks, statuses go to the sender."""
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError as error:
+            logger.warning(f"JSON parse error: {line[:50]}... - {error}")
+            return
+        if not isinstance(data, dict):
+            return
 
-    def _handle_disconnect(self) -> None:
-        """Handle unexpected disconnection and schedule reconnection."""
-        if self.connected:
-            logger.warning("Connection lost, scheduling reconnection")
-        self._disconnect()
+        command = data.get("command")
+        if command == "REQUEST_NEXT_SCREEN":
+            last = data.get("last", "")
+            logger.debug(f"ESP32 requested next screen (last: {last})")
+            self._run_callback(self.on_request_next_screen, last)
+        elif command == "REQUEST_STOP_SENDING":
+            logger.debug("ESP32 requested stop sending")
+            self._run_callback(self.on_request_stop_sending)
+        elif data.get("status"):
+            conn.responses.put(data)
 
-        # Only start new reconnect loop if we should reconnect indefinitely
-        if self.reconnect_indefinitely:
-            threading.Thread(target=self._reconnect_loop, daemon=True).start()
+    @staticmethod
+    def _run_callback(callback: Callable[..., None] | None, *args) -> None:
+        if callback is None:
+            return
+        try:
+            callback(*args)
+        except Exception:
+            logger.exception("ESP32 callback failed")
 
-    def _reconnect_loop(self) -> None:
-        """Attempt to reconnect indefinitely with exponential backoff."""
-        self.reconnect_attempt = 0
-
-        while not self.connected and self.reconnect_indefinitely:
-            # Choose delay with cap
-            delay_index = min(self.reconnect_attempt, len(RECONNECT_DELAYS) - 1)
-            delay = RECONNECT_DELAYS[delay_index]
-
-            self._log_connection_attempt(f"Reconnecting in {delay:.1f}s (attempt {self.reconnect_attempt + 1})")
-            time.sleep(delay)
-
-            if self._connect():
-                logger.info("Reconnected successfully")
-                return
-
-            self.reconnect_attempt += 1
-
-        if not self.reconnect_indefinitely:
-            logger.info("Stopped reconnection attempts")
-
-    def _convert_to_rgb565(self, image: Image.Image) -> bytes:
-        """Convert PIL image to RGB565 little-endian bytes."""
-        # Handle RGBA
-        if image.mode == 'RGBA':
-            bg = Image.new("RGBA", image.size, (0, 0, 0, 255))
-            image = Image.alpha_composite(bg, image)
-
-        # Convert to RGB and resize
-        img = image.convert('RGB').resize((self.width, self.height))
-
-        # Convert to RGB565
-        arr = np.array(img, dtype=np.uint16)
-        r = (arr[:, :, 0] & 0xF8) << 8
-        g = (arr[:, :, 1] & 0xFC) << 3
-        b = (arr[:, :, 2] & 0xF8) >> 3
-        rgb565 = r | g | b
-
-        # Convert to little-endian bytes
-        data = rgb565.tobytes()
-        return data
+    # =========================================================================
+    # SENDER
+    # =========================================================================
 
     def display(self, image: Image.Image) -> None:
-        """Send image to ESP32 display."""
-        # Skip if not connected
-        if not self.connected or not self.handshake_done:
+        """
+        Queue an image for the display. Never blocks on the network.
+
+        Frames are dropped while disconnected, and a frame identical to the last queued one
+        is not sent again until the keepalive interval passes. Only the newest frame is kept if
+        the link is slower than the loop.
+        """
+        conn = self._current()
+        if conn is None:
             return
 
-        # Convert image
         try:
-            data = self._convert_to_rgb565(image)
-        except Exception as e:
-            logger.error(f"Image conversion error: {e}")
+            data = rgb565_to_bytes(pack_rgb565(image, (conn.width, conn.height)))
+        except Exception as error:
+            logger.error(f"Image conversion error: {error}")
+            self._forget_submitted()
             return
 
-        # Send with retries
-        for attempt in range(MAX_RETRIES):
-            if self._send_display_data(data, self.last_screen_id):
+        frame = (data, self.last_screen_id)
+        now = time.monotonic()
+        with self._cond:
+            if not self._is_current(conn):
+                # The connection dropped while the image was being converted
+                self._submitted = None
+                return
+            if frame == self._submitted and now - self._submitted_at < KEEPALIVE_SECONDS:
+                return
+            self._submitted = frame
+            self._submitted_at = now
+            self._pending = frame
+            self._cond.notify_all()
+
+    def _sender_loop(self) -> None:
+        """Transmit the newest pending frame, one at a time."""
+        while True:
+            with self._cond:
+                while self._pending is None and not self._closed.is_set():
+                    self._cond.wait()
+                if self._closed.is_set():
+                    return
+                frame, self._pending = self._pending, None
+                self._sending = True
+            sent = False
+            try:
+                sent = self._send_with_retries(*frame)
+            except Exception:
+                logger.exception("Unexpected error while sending a frame")
+            finally:
+                with self._cond:
+                    if not sent and self._submitted == frame:
+                        # A dropped frame must not suppress an identical one that comes next
+                        self._submitted = None
+                    self._sending = False
+                    self._cond.notify_all()
+
+    def _forget_submitted(self) -> None:
+        with self._cond:
+            self._submitted = None
+
+    def _send_with_retries(self, data: bytes, screen_id: str) -> bool:
+        """Send one frame, retrying a few times. Returns True when the firmware accepted it."""
+        conn = self._current()
+        if conn is None:
+            return False
+
+        for attempt in range(1, MAX_RETRIES + 1):
+            if self._closed.is_set() or not self._is_current(conn):
+                return False
+            if self._send_frame(conn, data, screen_id):
                 self.successful_sends += 1
-                self.last_successful_send = time.time()
                 self.failed_sends = 0
-                logger.debug(f"Frame sent successfully (total: {self.successful_sends})")
+                return True
+            self.failed_sends += 1
+            logger.warning(f"Display send failed, retry {attempt}/{MAX_RETRIES}")
+            if self._closed.wait(RETRY_DELAY):
+                return False
+
+        logger.error("Display send failed after all retries, reconnecting")
+        self._connection_lost(conn)
+        return False
+
+    @staticmethod
+    def _drain_responses(conn: _Connection) -> None:
+        """Discard statuses left over from an earlier exchange so they cannot answer this one."""
+        while True:
+            try:
+                conn.responses.get_nowait()
+            except Empty:
                 return
 
-            self.failed_sends += 1
-            logger.warning(f"Display send failed, retry {attempt + 1}/{MAX_RETRIES}")
-            time.sleep(0.5)
-
-        # All retries failed
-        logger.error(f"Display send failed after all retries (consecutive failures: {self.failed_sends})")
-
-        # If we have too many failures, trigger reconnection
-        if self.failed_sends >= 3:
-            logger.error("Too many consecutive send failures, triggering reconnection")
-            self._handle_disconnect()
-
-    def _send_display_data(self, data: bytes, screen_id: str) -> bool:
-        """Send display data with protocol handshake."""
-        with self.send_lock:
-            if not self.connected or not self.socket:
-                return False
-
+    def _wait_for_response(self, conn: _Connection, expected: str, timeout: float) -> dict[str, Any] | None:
+        """Wait for the ``expected`` status, or an ``error`` status, on this connection."""
+        deadline = time.monotonic() + timeout
+        while not self._closed.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
-                # Send JSON header
-                header = {
-                    "command": "DISPLAY",
-                    "length": len(data),
-                    "screen_id": screen_id
-                }
-                header_str = json.dumps(header) + "\n"
-                self.socket.sendall(header_str.encode('utf-8'))
+                response = conn.responses.get(timeout=min(remaining, 0.5))
+            except Empty:
+                if not self._is_current(conn):
+                    return None
+                continue
+            if response.get("status") in (expected, "error"):
+                return response
+        if not self._closed.is_set():
+            logger.warning(f"Timeout waiting for {expected}")
+        return None
 
-                # Wait for ready response
-                response = self._wait_for_response("ready", READY_TIMEOUT)
-                if not response or response.get("code") != CODE_OK:
-                    logger.error("No ready response from ESP32")
+    def _send_frame(self, conn: _Connection, data: bytes, screen_id: str) -> bool:
+        """Run the DISPLAY exchange for one frame. Returns True when the firmware accepted it."""
+        try:
+            self._drain_responses(conn)
+            header = {"command": "DISPLAY", "length": len(data), "screen_id": screen_id}
+            conn.sock.sendall((json.dumps(header) + "\n").encode("utf-8"))
+
+            response = self._wait_for_response(conn, "ready", READY_TIMEOUT)
+            if response is None:
+                if self._closed.is_set():
                     return False
-
-                # Send binary payload in chunks
-                total_sent = 0
-                while total_sent < len(data):
-                    chunk = data[total_sent:total_sent + CHUNK_SIZE]
-                    sent = self.socket.send(chunk)
-                    total_sent += sent
-
-                logger.debug(f"Sent {total_sent} bytes to ESP32")
-
-                # Wait for completion response
-                response = self._wait_for_response("ok", ACK_TIMEOUT)
-                if not response:
-                    logger.error("No completion response from ESP32")
-                    return False
-
-                code = response.get("code", -1)
-
-                # Handle error codes
-                if code == CODE_FRAGMENT_MISSING:
-                    logger.warning("Fragment missing, will retry")
-                    return False
-                elif code in [CODE_BAD_FORMAT, CODE_INTERNAL_ERROR]:
-                    logger.error(f"Fatal error code {code}, reconnecting")
-                    self._handle_disconnect()
-                    return False
-                elif code == CODE_OK:
-                    return True
-                else:
-                    logger.warning(f"Unknown code {code}")
-                    return False
-
-            except (BrokenPipeError, ConnectionResetError, OSError) as e:
-                logger.error(f"Connection error during send: {e}")
-                self._handle_disconnect()
+                # Silence leaves the stream in an unknown state: a retry could pair this header
+                # with the next frame's payload, so start over on a fresh connection
+                logger.error("No ready response from ESP32, reconnecting")
+                self._connection_lost(conn)
                 return False
-            except Exception as e:
-                logger.error(f"Send error: {e}")
+            if response.get("status") != "ready" or response.get("code") != CODE_OK:
+                logger.error(f"No ready response from ESP32: {response}")
                 return False
+
+            view = memoryview(data)
+            for start in range(0, len(data), self.chunk_size):
+                conn.sock.sendall(view[start : start + self.chunk_size])
+            logger.debug(f"Sent {len(data)} bytes to ESP32")
+
+            response = self._wait_for_response(conn, "ok", ACK_TIMEOUT)
+            if response is None:
+                if self._closed.is_set():
+                    return False
+                logger.error("No completion response from ESP32, reconnecting")
+                self._connection_lost(conn)
+                return False
+            if response.get("status") != "ok":
+                logger.error(f"No completion response from ESP32: {response}")
+                return False
+
+            code = response.get("code", -1)
+            if code == CODE_OK:
+                return True
+            if code == CODE_FRAGMENT_MISSING:
+                logger.warning("Fragment missing, will retry")
+            elif code in (CODE_BAD_FORMAT, CODE_INTERNAL_ERROR, CODE_AUTH_FAILED):
+                logger.error(f"Fatal error code {code}, reconnecting")
+                self._connection_lost(conn)
+            else:
+                logger.warning(f"Unknown code {code}")
+            return False
+
+        except OSError as error:
+            logger.error(f"Connection error during send: {error}")
+            self._connection_lost(conn)
+            return False
+
+    # =========================================================================
+    # TEARDOWN
+    # =========================================================================
+
+    def _connection_lost(self, conn: _Connection) -> None:
+        """
+        Drop a connection. Only the first report for a given connection has any effect, so the
+        sender and its receiver can both report the same failure without starting two reconnects.
+        """
+        with self._conn_lock:
+            if self._conn is not conn:
+                return
+            self._conn = None
+        with contextlib.suppress(OSError):
+            conn.sock.shutdown(socket.SHUT_RDWR)
+        try:
+            conn.sock.close()
+        except OSError as error:
+            logger.debug(f"Error closing socket: {error}")
+        with self._cond:
+            self._submitted = None
+            self._pending = None
+        self._wake.set()
+        logger.info("Connection closed")
 
     def set_screen_id(self, screen_id: str) -> None:
-        """Set the current screen ID for tracking."""
+        """Set the screen ID sent with the next frame."""
         self.last_screen_id = screen_id
-        logger.debug(f"Screen ID set to: {screen_id}")
 
     def clear(self) -> None:
         """Clear the display (send black image)."""
         logger.debug("Clearing display")
-        black_image = Image.new('RGB', (self.width, self.height), (0, 0, 0))
-        self.display(black_image)
+        self.display(Image.new("RGB", (self.width, self.height), (0, 0, 0)))
 
     def update(self) -> None:
-        """Update method for compatibility - no-op for WiFi display."""
-        pass
+        """Update method for compatibility, nothing to do for a WiFi display."""
+
+    def flush(self, timeout: float = 1.0) -> None:
+        """Wait until the queued frame, if any, has been sent."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while (self._pending is not None or self._sending) and self._current() is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                self._cond.wait(remaining)
 
     def close(self) -> None:
-        """Close connection and cleanup resources."""
+        """Send what is queued, close the connection and stop every thread."""
         logger.info("Closing ESP32 WiFi Display connection")
+        self.flush(CLOSE_FLUSH_SECONDS)
         self.reconnect_indefinitely = False
-        self.running = False
-        self._disconnect()
+        self._closed.set()
+        with self._cond:
+            self._cond.notify_all()
+        self._wake.set()
 
-        if self.receiver_thread and self.receiver_thread.is_alive():
-            self.receiver_thread.join(timeout=2.0)
+        conn = self._current()
+        if conn is not None:
+            self._connection_lost(conn)
 
+        deadline = time.monotonic() + CLOSE_JOIN_SECONDS
+        for thread in list(self._threads):
+            if thread is not threading.current_thread():
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
         logger.info("ESP32 WiFi Display closed")
