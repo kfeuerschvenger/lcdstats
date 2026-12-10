@@ -38,6 +38,18 @@ class FakeFirmware:
     def send(self, payload):
         self.sock.sendall((json.dumps(payload) + "\n").encode())
 
+    def hang_up(self):
+        """
+        Drop the connection from outside the firmware thread.
+
+        On Linux, close() does not release a socket another thread is blocked on in recv(), so the
+        peer would never see the hang up. shutdown() sends the FIN and wakes that recv().
+        """
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
+            self.sock.close()
+
     def read_exact(self, count, buffer):
         while len(buffer) < count:
             chunk = self.sock.recv(65536)
@@ -234,7 +246,7 @@ def test_the_new_connection_starts_with_an_empty_response_queue(make_display):
     assert wait_until(lambda: display.connected)
     old = display._conn
     old.responses.put({"status": "ok", "code": 0})  # a stale acknowledgement
-    harness.firmwares[0].sock.close()
+    harness.firmwares[0].hang_up()
     assert wait_until(lambda: display.connected and display._conn is not old)
     assert display._conn.responses.empty()
 
@@ -469,7 +481,7 @@ def test_a_lost_connection_is_not_retried_before_the_minimum_delay(make_display,
     harness = Harness()
     display = make_display(harness)
     assert wait_until(lambda: display.connected)
-    harness.firmwares[0].sock.close()
+    harness.firmwares[0].hang_up()
     assert wait_until(lambda: len(harness.firmwares) == 2, timeout=5.0)
     assert harness.connect_times[1] - harness.connect_times[0] >= 0.25
 
@@ -479,7 +491,7 @@ def test_finished_receiver_threads_are_pruned(make_display):
     display = make_display(harness)
     assert wait_until(lambda: display.connected)
     for expected in (2, 3, 4):
-        harness.firmwares[-1].sock.close()
+        harness.firmwares[-1].hang_up()
         assert wait_until(lambda expected=expected: len(harness.firmwares) == expected and display.connected)
     # supervisor, sender, the live receiver and at most one that is still winding down
     assert len(display._threads) <= 4
