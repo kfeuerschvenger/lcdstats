@@ -277,7 +277,10 @@ class TestBaseCacheKey:
         class Still(Screen):
             STATIC = True
 
+        class Other(Screen):
+            STATIC = True
+
         screen = Still(context)
-        assert screen.cache_key() is not None
         first = screen.cache_key()
         assert first == screen.cache_key()
+        assert first != Other(context).cache_key()

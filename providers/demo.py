@@ -21,6 +21,7 @@ from providers.models import (
 
 # Documentation address ranges (RFC 5737), never a real host.
 DEMO_PUBLIC_IP = "203.0.113.42"
+# TEST-NET-1 on purpose: a documentation address, so the demo never shows a real private host
 DEMO_LOCAL_IP = "192.0.2.42"
 
 
