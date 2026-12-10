@@ -172,6 +172,43 @@ def _beat_heartbeat(path: Path | None, now: float, last_beat: float) -> float:
     return last_beat
 
 
+class FramePacer:
+    """
+    Schedules frames on absolute deadlines.
+
+    Each frame is due one period after the previous deadline, so the lateness of a sleep never
+    accumulates into a lower frame rate. A loop more than a period behind restarts its schedule
+    from now instead of running frames back to back. The sleep is an event wait: setting the event
+    ends it at once, and the frame that follows serves whatever raised it.
+    """
+
+    def __init__(self, period: float, clock: Callable[[], float], wake_up: threading.Event) -> None:
+        """Start the schedule now, so the first frame is due immediately."""
+        self.period = period
+        self.clock = clock
+        self.wake_up = wake_up
+        self.last_frame_time = clock()
+        self.next_deadline = self.last_frame_time
+
+    def wait_for_next_frame(self) -> tuple[float, float] | None:
+        """Sleep until the next frame is due. Returns its time and the delta, or None on shutdown."""
+        remaining = self.next_deadline - self.clock()
+        woken = remaining > 0 and self.wake_up.wait(remaining)
+        # Clear before the frame is updated: a request raised from here on is served by this frame
+        self.wake_up.clear()
+        if shutdown.is_set():
+            return None
+
+        now = self.clock()
+        delta = now - self.last_frame_time
+        self.last_frame_time = now
+        if woken or now - self.next_deadline > self.period:
+            self.next_deadline = now + self.period
+        else:
+            self.next_deadline += self.period
+        return now, delta
+
+
 def main_loop(
     device: Device,
     screen_manager: ScreenManager,
@@ -192,13 +229,10 @@ def main_loop(
     request is served at once. ``clock`` and ``wake_event`` are injectable for tests.
     """
     size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
-    frame_duration = 1 / config.app.FPS
-    wake_up = wake if wake_event is None else wake_event
+    pacer = FramePacer(1 / config.app.FPS, clock, wake if wake_event is None else wake_event)
 
-    last_frame_time = clock()
-    next_deadline = last_frame_time
     frame_count = 0
-    fps_timer = last_frame_time
+    fps_timer = pacer.last_frame_time
     frame_cache = FrameCache()
     last_sent = float("-inf")
     last_heartbeat = float("-inf")
@@ -211,22 +245,10 @@ def main_loop(
             logger.info("Display window closed")
             break
 
-        woken = False
-        remaining = next_deadline - clock()
-        if remaining > 0:
-            woken = wake_up.wait(remaining)
-        # Clear before updating: a request raised from here on is served by this very frame
-        wake_up.clear()
-        if shutdown.is_set():
+        tick = pacer.wait_for_next_frame()
+        if tick is None:
             break
-
-        current_time = clock()
-        delta_time = current_time - last_frame_time
-        last_frame_time = current_time
-        if woken or current_time - next_deadline > frame_duration:
-            next_deadline = current_time + frame_duration
-        else:
-            next_deadline += frame_duration
+        current_time, delta_time = tick
 
         screen_manager.update(delta_time)
         frame, changed = frame_cache.compose(screen_manager, size)
