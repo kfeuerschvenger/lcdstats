@@ -25,10 +25,20 @@ flowchart LR
 
 ## Running
 
+Linux and macOS (bash):
+
 ```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/python -m pytest
+```
+
+Windows (PowerShell):
+
+```powershell
 python -m venv .venv
-.venv/bin/pip install -e ".[dev]"      # Windows: .venv\Scripts\pip
-.venv/bin/python -m pytest             # Windows: .venv\Scripts\python
+.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\python -m pytest
 ```
 
 - Configuration lives in `pyproject.toml`: `testpaths = ["tests"]`, `pythonpath = ["."]`, `addopts = "-ra"`.
@@ -101,6 +111,13 @@ On Linux, `close()` does not release a socket that another thread is blocked on 
 python -m tools.showcase.capture                     # every shot
 SLUGS=system,duck python -m tools.showcase.capture   # some shots
 FFMPEG=/path/to/ffmpeg python -m tools.showcase.capture --out some/dir
+```
+
+In PowerShell set the variable on its own line first:
+
+```powershell
+$env:SLUGS = "system,duck"
+python -m tools.showcase.capture
 ```
 
 The stills need only Pillow. The hero needs ffmpeg, set through `FFMPEG` or on the `PATH`, and must stay under 8 MB. The pipeline is covered by `test_showcase.py`.

@@ -71,15 +71,23 @@ Exit code 1 when `esp32` mode has no host or on a fatal error.
 
 ## Local runs
 
-Desktop window with simulated data (Windows and macOS by default, any OS with `LCDSTATS_DEMO=true`):
+Desktop window with simulated data (Windows and macOS by default, any OS with `LCDSTATS_DEMO=true`). Linux and macOS (bash):
 
 ```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements-windows.txt    # Windows: .venv\Scripts\pip
-LCDSTATS_DEMO=true .venv/bin/python stats.py --display window   # Windows: .venv\Scripts\python stats.py --display window
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-windows.txt
+LCDSTATS_DEMO=true .venv/bin/python stats.py --display window
 ```
 
-`tkinter` ships with the Windows Python. On Linux install it from the system packages (`sudo apt install python3-tk` on Debian and Ubuntu) and run on a desktop session. The window is titled `Fake LCD Display`, the space bar is the button and closing the window stops the app. `requirements-windows.txt` is the desktop dependency set for any OS: it has no hardware drivers.
+Windows (PowerShell), where demo data is the default:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-windows.txt
+.venv\Scripts\python stats.py --display window
+```
+
+`tkinter` ships with the Windows Python. On Debian and Ubuntu install `sudo apt install python3-venv python3-tk` and run on a desktop session. On macOS with Homebrew Python install `brew install python-tk`. The window is titled `Fake LCD Display`, the space bar is the button and closing the window stops the app. `requirements-windows.txt` is the desktop dependency set for any OS: it has no hardware drivers.
 
 Windows against a real ESP32: `python stats.py --display esp32 --esp32-host <esp32-address>`.
 
@@ -97,7 +105,7 @@ The packages are the ones pip needs: `python3-venv` for the virtual environment,
 
 Editable install for development: `python -m pip install -e ".[dev]"`. The extras are `pi` (drivers) and `dev` (pytest, pytest-cov, ruff).
 
-Demo values drift smoothly because the demo providers read the monotonic clock: CPU 15 to 75 percent, temperature 54 to 70 C, six containers whose states rotate every 10 s, and a weather reading for a placeholder city. The addresses shown come from the documentation ranges.
+Demo values drift smoothly because the demo providers read the monotonic clock: the metrics move within plausible ranges, the container list changes state over time, and the weather reading is for a placeholder city. The addresses shown come from the documentation ranges. The exact values live in [`providers/demo.py`](../providers/demo.py).
 
 Weather: set `WEATHER_API_KEY`, and optionally `WEATHER_LOCATION`, in the environment. Animation: set `LCDSTATS_GIF_PATH`, or replace `resources/duck.gif`.
 

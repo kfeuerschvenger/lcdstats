@@ -104,16 +104,27 @@ Elige un camino: una ventana de escritorio sin hardware, un ESP32-C3 por Wi-Fi, 
 
 ### Sin hardware: ventana de escritorio
 
-Datos simulados, nada que cablear. En Linux instala Tk primero (`sudo apt install python3-tk` en Debian y Ubuntu).
+Datos simulados, nada que cablear. Linux y macOS (bash). Requisito previo: `sudo apt install python3-venv python3-tk` en Debian y Ubuntu, `brew install python-tk` para Python de Homebrew en macOS.
 
 ```bash
-git clone https://github.com/kfeuerschvenger/lcdstats.git && cd lcdstats
-python -m venv .venv
-.venv/bin/pip install -r requirements-windows.txt   # Windows: .venv\Scripts\pip
-LCDSTATS_DEMO=true .venv/bin/python stats.py --display window   # Windows: .venv\Scripts\python stats.py --display window
+git clone https://github.com/kfeuerschvenger/lcdstats.git
+cd lcdstats
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-windows.txt
+LCDSTATS_DEMO=true .venv/bin/python stats.py --display window
 ```
 
-`requirements-windows.txt` es el conjunto de dependencias de escritorio para cualquier sistema operativo: no incluye drivers de hardware. La barra espaciadora es el botón. En Windows y macOS los datos simulados ya son el valor por defecto, así que `LCDSTATS_DEMO=true` es opcional ahí.
+Windows (PowerShell). Los datos simulados son el valor por defecto en Windows, así que no hace falta ninguna variable:
+
+```powershell
+git clone https://github.com/kfeuerschvenger/lcdstats.git
+cd lcdstats
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-windows.txt
+.venv\Scripts\python stats.py --display window
+```
+
+`requirements-windows.txt` es el conjunto de dependencias de escritorio para cualquier sistema operativo: no incluye drivers de hardware. La barra espaciadora es el botón. En macOS los datos simulados también son el valor por defecto, así que `LCDSTATS_DEMO=true` es opcional ahí.
 
 ### ESP32-C3 por Wi-Fi
 
@@ -126,7 +137,7 @@ docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
 docker compose logs -f
 ```
 
-Esto muestra las métricas y los contenedores reales de la Pi. Quita `-f docker-compose.pi.yml` para usar datos simulados.
+Esto muestra las métricas y los contenedores reales de la Pi. Quita `-f docker-compose.pi.yml` para usar datos simulados. Si la pantalla de Docker muestra un error, define `DOCKER_GID` con el grupo docker del host (`getent group docker`), ver [ENVIRONMENT.md](docs/ENVIRONMENT.md).
 
 ### Panel conectado a la Pi por SPI
 
@@ -138,7 +149,7 @@ DISPLAY_MODE=raspberry docker compose -f docker-compose.yml -f docker-compose.pi
 ```
 
 > [!TIP]
-> Los ID de grupo, la clave del clima, el chip GPIO y el resto de los ajustes están en [ENVIRONMENT.md](docs/ENVIRONMENT.md).
+> Los ID de grupo (`DOCKER_GID`, `SPI_GID`, `GPIO_GID`), la clave del clima, el chip GPIO y el resto de los ajustes están en [ENVIRONMENT.md](docs/ENVIRONMENT.md).
 
 ## Configuración
 
