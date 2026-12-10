@@ -38,16 +38,18 @@ Power the panel from 3.3 V, never 5 V.
 
 Pin numbers come from `HardwareConfig` and the standard 40-pin header. The SPI data and clock pins are fixed by the SPI0 peripheral and are not in the configuration.
 
+Panel silkscreens vary. This document uses SCL (clock), SDA (data), RES (reset), DC (data or command), CS (chip select) and LED (backlight). The common aliases are SCL, CLK or SCK for the clock, SDA, SDI or MOSI for the data, RES or RST for reset, DC, RS or A0 for data or command, and LED or BL for the backlight.
+
 | Panel pin | Header pin | BCM | Source |
 |---|---|---|---|
 | VCC | 1 | 3.3 V | Power |
 | GND | 6 | Ground | Power |
-| SCL (clock) | 23 | GPIO 11 (SCLK) | SPI0 |
-| SDA (data) | 19 | GPIO 10 (MOSI) | SPI0 |
-| RES (reset) | 18 | GPIO 24 | `RST_PIN` |
-| DC (data or command) | 22 | GPIO 25 | `DC_PIN` |
-| CS (chip select) | 29 | GPIO 5 | `CS_PIN` |
-| LED (backlight) | 17 | 3.3 V | Always on, no PWM |
+| SCL | 23 | GPIO 11 (SCLK) | SPI0 |
+| SDA | 19 | GPIO 10 (MOSI) | SPI0 |
+| RES | 18 | GPIO 24 | `RST_PIN` |
+| DC | 22 | GPIO 25 | `DC_PIN` |
+| CS | 29 | GPIO 5 | `CS_PIN` |
+| LED | 17 | 3.3 V | Always on, no PWM |
 | Button signal | 12 | GPIO 18 | `BUTTON_PIN` |
 | Button return | 9 | Ground | Common ground |
 
@@ -81,7 +83,7 @@ So the precise claim is "no maintained CPython driver for ILI9163 on a Raspberry
 | Frame write | Set the window, then one `spi.writebytes2` of 32768 bytes with DC high. `writebytes2` splits buffers larger than the kernel SPI buffer, which `xfer2` cannot do. The tests assert one call per frame |
 | Buffers | `front_buffer` and `back_buffer`, `uint16` arrays of shape (height, width) |
 | Duplicate frames | `display()` skips a frame equal to the front buffer |
-| Rotation | 0, 90, 180 or 270 maps to a MADCTL value with the BGR bit set. Anything else raises `ValueError`. The application passes 0 |
+| Rotation | The value is reduced with `int(rotation) % 360`, and the result must be 0, 90, 180 or 270 (so 450 and -90 are accepted). It maps to a MADCTL value with the BGR bit set, and any other result raises `ValueError`. The application passes 0 |
 | Windowing | Column and row ranges 0 to 127 with no offset |
 | Failure handling | A failed frame is logged at once, then at most one line per 30 s with the count of lost frames. Each consecutive failure doubles the pause before the next write, from 0.5 s up to 10 s. A success logs the recovery and clears the backoff |
 | Cleanup | `close()` is idempotent and releases the SPI device and the three GPIO lines. A failure during `__init__` closes what was opened before re-raising |
@@ -112,7 +114,7 @@ To check orientation and offsets on real hardware, stop the app and run `python 
 
 ## ESP32-C3 firmware
 
-The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino project for an ESP32-C3. It needs the ESP32 board support from Espressif and the ArduinoJson library. The serial monitor runs at 115200 baud.
+The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino project for an ESP32-C3. It needs the ESP32 board support from Espressif and the ArduinoJson library, version 6.x: the sketch uses `DynamicJsonDocument`, which is the v6 API. The serial monitor runs at 115200 baud.
 
 | File | Role |
 |---|---|
@@ -131,10 +133,10 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 | VCC | 3.3 V | Power |
 | GND | GND | Power |
 | CS | GPIO 7 | `TFT_CS` |
-| RST | GPIO 8 | `TFT_RST` |
-| RS (DC) | GPIO 10 | `TFT_DC` |
-| SDI (MOSI) | GPIO 6 | `TFT_MOSI` |
-| CLK | GPIO 4 | `TFT_SCLK` |
+| RES | GPIO 8 | `TFT_RST` |
+| DC | GPIO 10 | `TFT_DC` |
+| SDA | GPIO 6 | `TFT_MOSI` |
+| SCL | GPIO 4 | `TFT_SCLK` |
 | LED | 3.3 V | Backlight |
 | Button signal | GPIO 2 | `BUTTON_PIN`, `INPUT_PULLUP`, active low |
 | Button return | GND | Common ground |
@@ -151,13 +153,15 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 | `DISCONNECTED_TIMEOUT` | 180000 ms disconnected before going idle |
 | `EXPECTED_PAYLOAD_SIZE` | 128 x 128 x 2 = 32768 |
 
-`config.h` is committed with placeholders for the network name, the password, the static address, the gateway and the DNS servers. Edit it locally and never commit real credentials.
+`config.h` is committed with placeholders for the network name and the password, and with example values for the static address, the gateway, the subnet and the DNS servers. Edit it locally and never commit real credentials.
+
+`STATIC_IP_ENABLED` is defined by default, so the firmware starts with the static address from `config.h`. The firmware tests it with `#ifdef`, so only its presence matters: for DHCP, remove the `#define STATIC_IP_ENABLED` line or comment it out. Setting it to `false` does not turn it off. For a static setup, change the address (`STATIC_IP_0` to `STATIC_IP_3`), the gateway (`GATEWAY_IP_*`), the subnet (`SUBNET_*`) and the DNS servers (`PRIMARY_DNS_*` and `SECONDARY_DNS_*`) to match your network.
 
 ### Flashing
 
 1. Install the Arduino IDE and the `esp32` board package by Espressif Systems.
 2. Install the ArduinoJson library by Benoit Blanchon.
-3. Edit the network settings in `esp32_display_server/config.h`.
+3. Edit the network settings in `esp32_display_server/config.h`: the Wi-Fi name and password, and either the static values or, for DHCP, remove the `STATIC_IP_ENABLED` define (see above).
 4. Open `esp32_display_server.ino`, choose the board ESP32C3 Dev Module and your serial port, and upload.
 5. Open the serial monitor at 115200 baud and press reset. You should see the Wi-Fi connection, the assigned address and `Server started on port 8080`. The panel shows the disconnected screen with that address.
 6. Set `ESP32_HOST` on the Python side to that address.
