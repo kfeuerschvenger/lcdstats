@@ -153,7 +153,7 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 ### Flashing
 
 1. Install the Arduino IDE and the `esp32` board package by Espressif Systems.
-2. Install the ArduinoJson library by Benoit Blanchon.
+2. Install ArduinoJson 6.x by Benoit Blanchon (the Library Manager offers 7.x by default).
 3. Edit the network settings in `esp32_display_server/config.h`: the Wi-Fi name and password, and either the static values or, for DHCP, remove the `STATIC_IP_ENABLED` define (see above).
 4. Open `esp32_display_server.ino`, choose the board ESP32C3 Dev Module and your serial port, and upload.
 5. Open the serial monitor at 115200 baud and press reset. You should see the Wi-Fi connection, the assigned address and `Server started on port 8080`. The panel shows the disconnected screen with that address.
