@@ -40,6 +40,13 @@ CODE_AUTH_FAILED = 2
 CODE_FRAGMENT_MISSING = 3
 CODE_INTERNAL_ERROR = 4
 
+# Protocol versions. Version 1 is the original exchange: header, a ``ready`` reply, payload, ``ok``.
+# Version 2 drops the ``ready`` round trip: header and payload go out back to back and only the
+# ``ok`` is awaited. The firmware advertises its version in the handshake (``protocol``, absent in
+# version 1) and the client uses the highest one both sides speak.
+PROTOCOL_VERSION = 2
+PIPELINED_PROTOCOL = 2
+
 # Timeouts and retry configuration
 HANDSHAKE_TIMEOUT = 5.0
 # The handshake is a short JSON object, anything longer is not the firmware
@@ -105,6 +112,7 @@ class _Connection:
     generation: int
     width: int
     height: int
+    protocol: int = 1
     responses: Queue[dict[str, Any]] = field(default_factory=Queue)
 
 
@@ -351,7 +359,9 @@ class ESP32WiFiDisplay(Device):
                 sock.close()
                 return None
             self._generation += 1
-            conn = _Connection(sock, self._generation, handshake["width"], handshake["height"])
+            conn = _Connection(
+                sock, self._generation, handshake["width"], handshake["height"], handshake["protocol"]
+            )
             self._conn = conn
         return conn
 
@@ -392,7 +402,10 @@ class ESP32WiFiDisplay(Device):
             logger.warning(
                 "Device is %sx%s, frames will be resized from %sx%s", width, height, self.width, self.height
             )
-        return {"width": width, "height": height}
+        advertised = data.get("protocol", 1)
+        if not isinstance(advertised, int) or isinstance(advertised, bool) or advertised < 1:
+            advertised = 1
+        return {"width": width, "height": height, "protocol": min(advertised, PROTOCOL_VERSION)}
 
     @staticmethod
     def _read_line(
@@ -638,12 +651,23 @@ class ESP32WiFiDisplay(Device):
             return False
 
     def _exchange(self, conn: _Connection, data: bytes, screen_id: str) -> bool:
-        """Send the header, wait for ready, stream the payload and read the completion code."""
+        """
+        Send the header and the payload and read the completion code.
+
+        With protocol 1 the payload waits for the firmware's ``ready`` reply. With protocol 2 it
+        follows the header at once, which saves a network round trip per frame.
+        """
         self._drain_responses(conn)
-        header = {"command": "DISPLAY", "length": len(data), "screen_id": screen_id}
+        pipelined = conn.protocol >= PIPELINED_PROTOCOL
+        header: dict[str, Any] = {"command": "DISPLAY", "length": len(data), "screen_id": screen_id}
+        if pipelined:
+            header["protocol"] = conn.protocol
         conn.sock.sendall((json.dumps(header) + "\n").encode("utf-8"))
 
-        if self._await_status(conn, "ready", READY_TIMEOUT, "ready", require_ok=True) is None:
+        if (
+            not pipelined
+            and self._await_status(conn, "ready", READY_TIMEOUT, "ready", require_ok=True) is None
+        ):
             return False
 
         view = memoryview(data)
@@ -653,6 +677,10 @@ class ESP32WiFiDisplay(Device):
 
         response = self._await_status(conn, "ok", ACK_TIMEOUT, "completion")
         if response is None:
+            if pipelined and self._is_current(conn) and not self._closed.is_set():
+                # The firmware refused the header or gave up on the payload: the bytes already
+                # on the wire would be read as the next command, so only a new stream is safe
+                self._connection_lost(conn)
             return False
         return self._accepted(conn, response.get("code", -1))
 

@@ -97,6 +97,11 @@
 #define DEBUG_FRAMES 0
 #endif
 
+// Protocol version advertised in the handshake. Version 2 lets the client send the payload right
+// behind the DISPLAY header, with no "ready" reply in between. A client that does not announce
+// version 2 in its header still gets the "ready" reply, so older clients keep working.
+#define PROTOCOL_VERSION 2
+
 // Response codes
 #define CODE_OK 0
 #define CODE_BAD_FORMAT 1

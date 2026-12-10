@@ -280,7 +280,8 @@ void NetworkManager::sendHandshake() {
   doc["height"] = SCREEN_HEIGHT;
   doc["format"] = "RGB565";
   doc["endianness"] = "little";
-  
+  doc["protocol"] = PROTOCOL_VERSION;
+
   String output;
   serializeJson(doc, output);
   client->println(output);
@@ -404,12 +405,16 @@ bool NetworkManager::handleClient() {
       return false;
     }
     
-    // Send ready response
-    sendResponse("ready", CODE_OK, "Waiting for payload");
-    
     if (!frameBuffer) {
       sendResponse("error", CODE_INTERNAL_ERROR, "No frame buffer");
       return false;
+    }
+
+    // A client that announces protocol 2 sends the payload right behind the header and does not
+    // wait for "ready". An older client omits the field and still gets the reply.
+    int clientProtocol = doc["protocol"] | 1;
+    if (clientProtocol < 2) {
+      sendResponse("ready", CODE_OK, "Waiting for payload");
     }
 
     // Read the payload straight into the display buffer: the wire format is RGB565, little

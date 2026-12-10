@@ -25,13 +25,23 @@ def wait_until(predicate, timeout=3.0):
 
 
 class FakeFirmware:
-    """The firmware side of one connection."""
+    """
+    The firmware side of one connection.
 
-    def __init__(self, sock, *, width=128, height=128, fmt="RGB565", endianness="little", reply=True):
+    ``protocol`` is the version advertised in the handshake. None models a firmware from before the
+    version existed: no field in the handshake, and a ``ready`` reply to every header.
+    """
+
+    def __init__(
+        self, sock, *, width=128, height=128, fmt="RGB565", endianness="little", reply=True, protocol=2
+    ):
         self.sock = sock
         self.width, self.height = width, height
         self.fmt, self.endianness = fmt, endianness
         self.reply = reply
+        self.protocol = protocol
+        self.headers: list[dict] = []
+        self.error_code: int | None = None
         self.frames: list[tuple[str, bytes]] = []
         self.drop_after_header = False
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -73,27 +83,36 @@ class FakeFirmware:
 
     def run(self):
         try:
-            self.send(
-                {
-                    "status": "ready",
-                    "code": 0,
-                    "width": self.width,
-                    "height": self.height,
-                    "format": self.fmt,
-                    "endianness": self.endianness,
-                }
-            )
+            handshake = {
+                "status": "ready",
+                "code": 0,
+                "width": self.width,
+                "height": self.height,
+                "format": self.fmt,
+                "endianness": self.endianness,
+            }
+            if self.protocol is not None:
+                handshake["protocol"] = self.protocol
+            self.send(handshake)
             buffer = bytearray()
             while True:
                 header = self.read_line(buffer)
                 if header.get("command") != "DISPLAY":
                     continue
+                self.headers.append(header)
                 if self.drop_after_header:
                     self.sock.close()
                     return
                 if not self.reply:
                     continue
-                self.send({"status": "ready", "code": 0})
+                if self.error_code is not None:
+                    # Refuse the frame and leave its payload unread, as the firmware does
+                    self.send({"status": "error", "code": self.error_code})
+                    while self.sock.recv(65536):
+                        pass
+                    return
+                if header.get("protocol", 1) < 2:
+                    self.send({"status": "ready", "code": 0})
                 payload = self.read_exact(header["length"], buffer)
                 self.frames.append((header["screen_id"], payload))
                 self.send({"status": "ok", "code": 0})
@@ -212,7 +231,7 @@ def test_an_unchanged_frame_is_resent_after_the_keepalive_interval(make_display,
 
 
 def test_display_never_blocks_on_a_silent_firmware(make_display, monkeypatch):
-    monkeypatch.setattr(esp32, "READY_TIMEOUT", 0.3)
+    monkeypatch.setattr(esp32, "ACK_TIMEOUT", 0.3)
     harness = Harness(reply=False)
     display = make_display(harness)
     assert wait_until(lambda: display.connected)
@@ -223,7 +242,7 @@ def test_display_never_blocks_on_a_silent_firmware(make_display, monkeypatch):
 
 
 def test_a_dropped_connection_causes_exactly_one_reconnect(make_display, monkeypatch):
-    monkeypatch.setattr(esp32, "READY_TIMEOUT", 0.3)
+    monkeypatch.setattr(esp32, "ACK_TIMEOUT", 0.3)
     harness = Harness()
     display = make_display(harness)
     assert wait_until(lambda: display.connected)
@@ -342,6 +361,15 @@ def test_a_missing_ready_response_reconnects_instead_of_retrying_on_the_same_str
     make_display, monkeypatch
 ):
     monkeypatch.setattr(esp32, "READY_TIMEOUT", 0.2)
+    harness = Harness(reply=False, protocol=None)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    display.display(red())
+    assert wait_until(lambda: len(harness.firmwares) >= 2)
+
+
+def test_a_missing_ack_reconnects_instead_of_retrying_on_the_same_stream(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "ACK_TIMEOUT", 0.2)
     harness = Harness(reply=False)
     display = make_display(harness)
     assert wait_until(lambda: display.connected)
@@ -349,10 +377,23 @@ def test_a_missing_ready_response_reconnects_instead_of_retrying_on_the_same_str
     assert wait_until(lambda: len(harness.firmwares) >= 2)
 
 
+def test_a_stale_ack_cannot_answer_the_next_exchange(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "ACK_TIMEOUT", 0.2)
+    harness = Harness(reply=False)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    first = display._conn
+    first.responses.put({"status": "ok", "code": 0})  # left over from an earlier exchange
+    display.display(red())
+    # Were the stale status accepted, the frame would count as delivered. Drained, the client
+    # waits for a fresh ack, times out and reconnects.
+    assert wait_until(lambda: display.connected and display._conn is not first)
+
+
 def test_stale_responses_cannot_answer_the_next_exchange(make_display, monkeypatch):
     monkeypatch.setattr(esp32, "READY_TIMEOUT", 0.2)
     monkeypatch.setattr(esp32, "ACK_TIMEOUT", 30.0)
-    harness = Harness(reply=False)
+    harness = Harness(reply=False, protocol=None)
     display = make_display(harness)
     assert wait_until(lambda: display.connected)
     first = display._conn
@@ -630,3 +671,56 @@ def test_the_retry_delay_is_skipped_after_the_last_attempt(make_display, monkeyp
     monkeypatch.setattr(display, "_send_frame", lambda *args: False)
     assert display._retry_loop(display._conn, b"", "screen") is None
     assert waits.count(0.123) == esp32.MAX_RETRIES - 1
+
+
+def test_a_protocol_2_firmware_gets_the_payload_with_no_ready_round_trip(make_display):
+    harness = Harness(protocol=2)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._conn.protocol == 2
+    display.display(red())
+    # The fake firmware never sends "ready" to a protocol 2 header, so a frame that arrives
+    # and is acknowledged proves the client did not wait for one
+    assert wait_until(lambda: harness.firmwares[0].frames)
+    assert wait_until(lambda: display.successful_sends == 1)
+    assert harness.firmwares[0].headers[0]["protocol"] == 2
+
+
+def test_a_firmware_without_a_protocol_field_keeps_the_ready_exchange(make_display):
+    harness = Harness(protocol=None)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._conn.protocol == 1
+    display.display(red())
+    assert wait_until(lambda: display.successful_sends == 1)
+    assert "protocol" not in harness.firmwares[0].headers[0]
+    assert harness.firmwares[0].frames[0][1][:2] == RED_FIRST_BYTES
+
+
+def test_a_firmware_ahead_of_the_client_is_spoken_to_at_the_clients_version(make_display):
+    harness = Harness(protocol=7)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._conn.protocol == esp32.PROTOCOL_VERSION
+    display.display(red())
+    assert wait_until(lambda: display.successful_sends == 1)
+    assert harness.firmwares[0].headers[0]["protocol"] == esp32.PROTOCOL_VERSION
+
+
+@pytest.mark.parametrize("advertised", ["2", True, 0, -1, None, 1.5])
+def test_an_unusable_protocol_field_means_version_1(make_display, advertised):
+    harness = Harness(protocol=advertised)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._conn.protocol == 1
+
+
+def test_a_refused_pipelined_frame_drops_the_connection_with_its_unread_payload(make_display):
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    harness.firmwares[0].error_code = esp32.CODE_BAD_FORMAT
+    display.display(red())
+    # Retrying on this stream would send a header into the middle of the unread payload
+    assert wait_until(lambda: len(harness.firmwares) == 2 and display.connected)
+    assert len(harness.firmwares[0].headers) == 1

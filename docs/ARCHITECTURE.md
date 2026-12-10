@@ -100,19 +100,20 @@ TCP, newline-terminated JSON lines, then a binary payload. There is no authentic
 sequenceDiagram
   participant P as lcdstats (client)
   participant E as ESP32-C3 (firmware)
-  E->>P: handshake: status ready, width, height, RGB565, little
-  P->>E: DISPLAY header: length 32768, screen_id
-  E->>P: ready
-  P->>E: payload in 4096 byte chunks
+  E->>P: handshake: status ready, width, height, RGB565, little, protocol 2
+  P->>E: DISPLAY header: length 32768, screen_id, protocol 2
+  P->>E: payload in 4096 byte chunks, straight after the header
   E->>P: ok, displayed
   E-->>P: REQUEST_NEXT_SCREEN (button short press)
   E-->>P: REQUEST_STOP_SENDING (button long press)
 ```
 
-1. On accept the firmware sends `{"status":"ready","code":0,"width":128,"height":128,"format":"RGB565","endianness":"little"}`. The client requires `status` ready, `code` 0, positive integer sizes, format `RGB565` and endianness `little`. A different size is accepted with a warning and frames are resized to the device.
-2. The client sends `{"command":"DISPLAY","length":N,"screen_id":"screenK"}` and a newline, with `N` equal to width times height times 2 (32768).
-3. The firmware answers `ready`, the client sends the payload in 4096 byte chunks, and the firmware answers `{"status":"ok","code":0,"message":"displayed","lastScreen":"screenK"}`.
-4. Error codes: 1 bad format, 2 authentication failed (unused), 3 missing fragment, 4 internal error.
+1. On accept the firmware sends `{"status":"ready","code":0,"width":128,"height":128,"format":"RGB565","endianness":"little","protocol":2}`. The client requires `status` ready, `code` 0, positive integer sizes, format `RGB565` and endianness `little`. A different size is accepted with a warning and frames are resized to the device. `protocol` is the version the firmware speaks. It is absent from firmware that predates versions, which means 1, and the client uses the lower of the firmware's version and its own.
+2. The client sends `{"command":"DISPLAY","length":N,"screen_id":"screenK","protocol":2}` and a newline, with `N` equal to width times height times 2 (32768). The `protocol` field is sent only when the negotiated version is 2 or higher.
+3. With protocol 2 the client sends the payload in 4096 byte chunks right behind the header, and the firmware answers `{"status":"ok","code":0,"message":"displayed","lastScreen":"screenK"}` once the whole frame is on the panel. With protocol 1 the firmware first answers `{"status":"ready","code":0}` and the client sends the payload only then, one extra network round trip per frame.
+4. Error codes: 1 bad format, 2 authentication failed (unused), 3 missing fragment, 4 internal error. With protocol 2 an `error` status means the payload may still be on the wire, so the client drops the connection and reconnects instead of retrying on the same stream.
+
+Compatibility: a new client works with firmware from before protocol 2 (it falls back to protocol 1), and a new firmware works with an older client (it sends `ready` to any header that does not announce protocol 2). Upgrading the client and the firmware in either order is safe, and the round trip is saved once both are current.
 
 ### Client behaviour
 
@@ -120,7 +121,7 @@ sequenceDiagram
 |---|---|
 | Handshake deadline | 5 s overall, lines capped at 4096 bytes |
 | Socket I/O timeout after the handshake | 10 s |
-| Wait for `ready` and for `ok` | 10 s each |
+| Wait for `ok` (and for `ready` with protocol 1) | 10 s each |
 | Send retries per frame | 3, 0.5 s apart |
 | Silence, socket error, codes 1, 2, 4 | Drop the connection and reconnect, never retry on the same stream |
 | Code 3 | Warn and retry the frame |
