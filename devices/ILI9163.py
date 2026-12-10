@@ -135,8 +135,8 @@ class ILI9163(Device):
             self._init_display()
             time.sleep(0.5)
             self._display_ready = True
-        except Exception as error:
-            logger.exception("Failed to initialize the display: %s", error)
+        except Exception:
+            # The caller logs the traceback, so only release the hardware here.
             self.close()
             raise
 

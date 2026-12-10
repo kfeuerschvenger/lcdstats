@@ -75,6 +75,23 @@ class TestExitCode:
         assert device.events == ["clear", "close"]
         assert len(stops) == 1
 
+    def test_a_fatal_error_is_logged_once_with_its_traceback(self, handlers, monkeypatch, caplog):
+        stub_providers(monkeypatch)
+        monkeypatch.setattr(stats, "setup_device", lambda *args, **kwargs: RecordingDevice())
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("display failed")
+
+        monkeypatch.setattr(stats, "main_loop", boom)
+
+        with pytest.raises(SystemExit):
+            stats.main(["--display", "window"], ENV)
+
+        fatal = [r for r in caplog.records if "display failed" in r.getMessage()]
+        assert len(fatal) == 1
+        assert fatal[0].exc_info is not None
+        assert fatal[0].exc_info[0] is RuntimeError
+
     def test_a_setup_failure_still_stops_the_providers_and_exits_non_zero(self, handlers, monkeypatch):
         stops = stub_providers(monkeypatch)
 

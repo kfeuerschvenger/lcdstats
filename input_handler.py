@@ -77,8 +77,7 @@ class InputHandler:
         except ImportError:
             logger.error("periphery module not found, button input disabled")
         except Exception as error:
-            logger.exception("GPIO initialization failed: %s", error)
-            logger.warning("Continuing without GPIO, button input disabled")
+            logger.warning("GPIO initialization failed (%s), continuing without button input", error)
 
     def register_keybinding(self, window: "tkinter.Misc") -> None:
         """Register the space bar as the button on a Tkinter window."""

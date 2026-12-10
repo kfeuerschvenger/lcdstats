@@ -334,7 +334,7 @@ class ESP32WiFiDisplay(Device):
         try:
             data = json.loads(line)
         except json.JSONDecodeError as error:
-            logger.exception("Handshake JSON parse error: %s", error)
+            self._log_attempt(f"Handshake JSON parse error: {error}", logging.WARNING)
             return None
 
         return self._validate_handshake(data)
@@ -599,7 +599,7 @@ class ESP32WiFiDisplay(Device):
         try:
             return self._exchange(conn, data, screen_id)
         except OSError as error:
-            logger.exception("Connection error during send: %s", error)
+            self._log_attempt(f"Connection error during send: {error}", logging.WARNING)
             self._connection_lost(conn)
             return False
 
@@ -697,7 +697,7 @@ class ESP32WiFiDisplay(Device):
             self._connection_lost(conn)
 
         deadline = time.monotonic() + CLOSE_JOIN_SECONDS
-        for thread in self._threads:
+        for thread in list(self._threads):
             if thread is not threading.current_thread():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
         logger.info("ESP32 WiFi Display closed")
