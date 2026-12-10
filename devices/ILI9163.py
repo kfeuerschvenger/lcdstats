@@ -84,6 +84,8 @@ class ILI9163(Device):
         height: int = DEFAULT_HEIGHT,
         rotation: int = 180,
         gpio_chip: str = DEFAULT_GPIO_CHIP,
+        column_offset: int = 0,
+        row_offset: int = 0,
     ) -> None:
         """
         Initialize the display and SPI connection.
@@ -98,8 +100,16 @@ class ILI9163(Device):
             height (int): Display height in pixels.
             rotation (int): Display rotation in degrees (0, 90, 180, 270).
             gpio_chip (str): GPIO character device that carries the header pins.
+            column_offset (int): Pixels added to every column address. Some 128x128 modules sit on a
+                larger controller RAM and need 2 here. The default 0 is the original behaviour.
+            row_offset (int): Pixels added to every row address. Some modules need 3. Default 0.
         """
         super().__init__(width, height)
+
+        if column_offset < 0 or row_offset < 0:
+            raise ValueError("Window offsets cannot be negative")
+        self.column_offset = int(column_offset)
+        self.row_offset = int(row_offset)
 
         self.rotation = int(rotation) % 360
         if self.rotation not in ROTATION_MADCTL:
@@ -217,11 +227,12 @@ class ILI9163(Device):
         return [start >> 8, start & 0xFF, end >> 8, end & 0xFF]
 
     def set_window(self, x0: int = 0, y0: int = 0, x1: int | None = None, y1: int | None = None) -> None:
-        """Select the rectangle that the next pixel data fills."""
+        """Select the rectangle that the next pixel data fills, shifted by the panel offsets."""
         x1 = x1 if x1 is not None else self.width - 1
         y1 = y1 if y1 is not None else self.height - 1
-        self._write([CMD_CASET] + self._pack_coords(x0, x1), True)
-        self._write([CMD_PASET] + self._pack_coords(y0, y1), True)
+        cx, cy = self.column_offset, self.row_offset
+        self._write([CMD_CASET] + self._pack_coords(x0 + cx, x1 + cx), True)
+        self._write([CMD_PASET] + self._pack_coords(y0 + cy, y1 + cy), True)
         self._write([CMD_RAMWR], True)
 
     def clear(self, color: int = COLOR_BLACK) -> None:

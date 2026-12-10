@@ -73,6 +73,20 @@ def test_gpio_chip_is_configurable():
     assert load_config({"GPIO_CHIP": "/dev/gpiochip4"}).hardware.GPIO_CHIP == "/dev/gpiochip4"
 
 
+def test_panel_offsets_default_to_zero_and_are_configurable():
+    hardware = load_config({}).hardware
+    assert (hardware.COLUMN_OFFSET, hardware.ROW_OFFSET) == (0, 0)
+    hardware = load_config({"PANEL_COLUMN_OFFSET": "2", "PANEL_ROW_OFFSET": "3"}).hardware
+    assert (hardware.COLUMN_OFFSET, hardware.ROW_OFFSET) == (2, 3)
+
+
+@pytest.mark.parametrize("value", ["-1", "65", "two"])
+def test_an_invalid_panel_offset_is_rejected(value):
+    config = load_config({"PANEL_COLUMN_OFFSET": value})
+    assert config.hardware.COLUMN_OFFSET == 0
+    assert any("PANEL_COLUMN_OFFSET" in problem for problem in config.problems)
+
+
 def test_too_small_weather_interval_is_rejected():
     config = load_config({"WEATHER_UPDATE_INTERVAL": "5"})
     assert config.api.WEATHER_UPDATE_INTERVAL == 900.0

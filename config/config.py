@@ -44,6 +44,9 @@ class HardwareConfig:
     SCREEN_WIDTH: int = 128
     SCREEN_HEIGHT: int = 128
     SCREEN_ROTATE: int = 0
+    # Added to every CASET and RASET address, panel specific. 0 and 0 is the original behaviour
+    COLUMN_OFFSET: int = 0
+    ROW_OFFSET: int = 0
 
     SPI_BUS: int = 0
     SPI_DEVICE: int = 0
@@ -272,10 +275,10 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     """
     Build the configuration from an environment mapping.
 
-    Recognised variables: DISPLAY_MODE, ESP32_HOST, ESP32_PORT, GPIO_CHIP, LCDSTATS_DEMO,
-    LCDSTATS_PUBLIC_IP, LCDSTATS_GIF_PATH, WEATHER_API_KEY, WEATHER_LOCATION and
-    WEATHER_UPDATE_INTERVAL. The legacy IS_RASPBERRY is honored when LCDSTATS_DEMO
-    is unset: IS_RASPBERRY=true means real data.
+    Recognised variables: DISPLAY_MODE, ESP32_HOST, ESP32_PORT, GPIO_CHIP,
+    PANEL_COLUMN_OFFSET, PANEL_ROW_OFFSET, LCDSTATS_DEMO, LCDSTATS_PUBLIC_IP, LCDSTATS_GIF_PATH,
+    WEATHER_API_KEY, WEATHER_LOCATION and WEATHER_UPDATE_INTERVAL.
+    The legacy IS_RASPBERRY is honored when LCDSTATS_DEMO is unset: IS_RASPBERRY=true means real data.
     """
     env = os.environ if env is None else env
     problems: list[str] = []
@@ -304,7 +307,11 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     port = _number(env, "ESP32_PORT", DisplayConfig.ESP32_PORT, int, problems, minimum=1, maximum=65535)
     display = DisplayConfig(ESP32_PORT=port)
 
-    hardware = HardwareConfig(GPIO_CHIP=_text(env, "GPIO_CHIP", HardwareConfig.GPIO_CHIP))
+    hardware = HardwareConfig(
+        GPIO_CHIP=_text(env, "GPIO_CHIP", HardwareConfig.GPIO_CHIP),
+        COLUMN_OFFSET=_number(env, "PANEL_COLUMN_OFFSET", HardwareConfig.COLUMN_OFFSET, int, problems, 0, 64),
+        ROW_OFFSET=_number(env, "PANEL_ROW_OFFSET", HardwareConfig.ROW_OFFSET, int, problems, 0, 64),
+    )
 
     gif_path = _text(env, "LCDSTATS_GIF_PATH", VisualConfig.GIF_DEFAULT_PATH)
     visual = VisualConfig(GIF_DEFAULT_PATH=gif_path)

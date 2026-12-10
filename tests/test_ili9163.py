@@ -213,6 +213,41 @@ def test_unsupported_rotation_is_rejected(driver):
     assert not FakeGpio.instances
 
 
+def window_writes(spi):
+    """The CASET and PASET writes of the last frame, as raw byte strings."""
+    return [bytes(w) for w in spi.writes if w and w[0] in (0x2A, 0x2B)][-2:]
+
+
+def test_the_window_has_no_offset_by_default(driver):
+    display = driver.ILI9163()
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    display.set_window()
+    assert window_writes(spi) == [bytes([0x2A, 0, 0, 0, 127]), bytes([0x2B, 0, 0, 0, 127])]
+
+
+def test_the_window_is_shifted_by_the_configured_offsets(driver):
+    display = driver.ILI9163(column_offset=2, row_offset=3)
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    display.set_window()
+    assert window_writes(spi) == [bytes([0x2A, 0, 2, 0, 129]), bytes([0x2B, 0, 3, 0, 130])]
+
+
+def test_the_offsets_carry_into_the_high_byte(driver):
+    display = driver.ILI9163(column_offset=64, row_offset=0)
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    display.set_window(x0=100, x1=200)
+    assert window_writes(spi)[0] == bytes([0x2A, 0, 164, 1, 8])
+
+
+def test_negative_offsets_are_rejected(driver):
+    with pytest.raises(ValueError):
+        driver.ILI9163(column_offset=-1)
+    assert not FakeGpio.instances
+
+
 def test_buffers_have_the_panel_shape(driver):
     display = driver.ILI9163(width=128, height=128)
     assert display.front_buffer.shape == (128, 128)
