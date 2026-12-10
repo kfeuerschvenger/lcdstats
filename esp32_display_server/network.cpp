@@ -140,9 +140,11 @@ bool NetworkManager::maintainLink() {
       handleClientDisconnect();
       stopServer();
 
-      // Do not show a stale address, and let the next connection raise the change flag
+      // Do not show a stale address: redraw now, and let the next connection raise
+      // the change flag again even if DHCP hands back the same address
       localIP = "";
       localIPv4 = 0;
+      addressChanged = true;
     }
 
     // setAutoReconnect(true) already retries in the background. Calling

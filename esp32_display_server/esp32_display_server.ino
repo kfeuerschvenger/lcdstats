@@ -262,6 +262,9 @@ void showDisconnectedScreen() {
   // IP Address
   display.drawText(10, 70, "IP:", COLOR_CYAN, COLOR_BLACK, 1);
   String ip = network.getLocalIP();
+  if (ip.length() == 0) {
+    ip = "--";  // link down, no address yet
+  }
   display.drawText(10, 80, ip.c_str(), COLOR_CYAN, COLOR_BLACK, 1);
 
   // Uptime info
