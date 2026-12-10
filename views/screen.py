@@ -42,6 +42,9 @@ class ScreenContext:
 class Screen:
     """Base class for screens in the application."""
 
+    # A screen whose output never changes sets this so its frame is composed only once.
+    STATIC = False
+
     def __init__(self, context: ScreenContext) -> None:
         """Initialize the screen with its context."""
         self.context = context
@@ -56,15 +59,15 @@ class Screen:
     def draw(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
         """Draw the screen. This method should be overridden by subclasses."""
 
-    @staticmethod
-    def cache_key() -> Hashable | None:
+    def cache_key(self) -> Hashable | None:
         """
         Everything that changes what ``draw`` produces, as a hashable value.
 
         Two calls returning equal keys mean the two frames are identical, so the last one can
-        be reused. None means the screen cannot say, for example because it animates.
+        be reused. None means "never reuse": the screen cannot say, for example because it
+        animates. The default is a constant key for a screen that sets ``STATIC`` and None otherwise.
         """
-        return None
+        return (type(self).__name__,) if self.STATIC else None
 
     # =============================================================================
     # FONT HELPERS

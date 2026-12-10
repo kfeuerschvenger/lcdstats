@@ -87,7 +87,10 @@ class ScreenManager:
 
     def cache_key(self) -> Hashable | None:
         """
-        What the next frame depends on, or None when it must be drawn every time.
+        What the next frame depends on, or None when it must be drawn every time (never reused).
+
+        The key ``("off", None)`` stands for the blank screen while the device is off: it never
+        changes, so the black frame is composed once.
 
         A press in progress may be showing the progress ring, and an animated screen has no key,
         so neither is ever reused.

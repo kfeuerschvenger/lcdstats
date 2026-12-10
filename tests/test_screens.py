@@ -18,6 +18,7 @@ from providers.models import (
 from rendering import compose_frame
 from views.fourth_screen import FourthScreen
 from views.main_screen import MainScreen
+from views.screen import Screen
 from views.secondary_screen import SecondaryScreen
 from views.third_screen import ThirdScreen
 
@@ -266,3 +267,16 @@ class TestFourthScreen:
 def test_default_gif_path_comes_from_the_configuration(context):
     screen = FourthScreen(context)
     assert str(screen.gif_path) == context.config.visual.GIF_DEFAULT_PATH
+
+
+class TestBaseCacheKey:
+    def test_a_screen_is_never_reused_by_default(self, context):
+        assert Screen(context).cache_key() is None
+
+    def test_a_static_screen_has_a_constant_key(self, context):
+        class Still(Screen):
+            STATIC = True
+
+        screen = Still(context)
+        assert screen.cache_key() is not None
+        assert screen.cache_key() == screen.cache_key()
