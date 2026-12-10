@@ -71,6 +71,11 @@
 // forcing a reconnect can cancel an attempt that is already in progress.
 #define WIFI_FORCE_RECONNECT_AFTER 30000
 
+// Hard cap on the wait, in milliseconds. Normally the manual restart waits for
+// the stack to leave WL_IDLE_STATUS; once the link has been down this long it
+// is forced whatever the status, so a stuck status cannot block recovery.
+#define WIFI_FORCE_RECONNECT_HARD_CAP (5UL * WIFI_FORCE_RECONNECT_AFTER)
+
 // Delay before retrying a failed server bind, in milliseconds
 #define SERVER_RETRY_INTERVAL 5000
 

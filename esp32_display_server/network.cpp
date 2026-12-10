@@ -65,10 +65,9 @@ void NetworkManager::stopServer() {
   server = nullptr;
 }
 
-void NetworkManager::setupWiFi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);  // Enable auto-reconnect
-  
+// Applies the static IP configuration. It must run before every WiFi.begin():
+// a disconnect can drop the configuration on newer cores.
+void NetworkManager::applyStaticIPConfig() {
 #if STATIC_IP_ENABLED
   IPAddress staticIP(STATIC_IP_0, STATIC_IP_1, STATIC_IP_2, STATIC_IP_3);
   IPAddress gateway(GATEWAY_IP_0, GATEWAY_IP_1, GATEWAY_IP_2, GATEWAY_IP_3);
@@ -80,7 +79,14 @@ void NetworkManager::setupWiFi() {
     Serial.println("Failed to configure static IP");
   }
 #endif
-  
+}
+
+void NetworkManager::setupWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);  // Enable auto-reconnect
+
+  applyStaticIPConfig();
+
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("Connecting to WiFi");
   
@@ -133,17 +139,26 @@ bool NetworkManager::maintainLink() {
       linkDownSince = now;
       handleClientDisconnect();
       stopServer();
+
+      // Do not show a stale address, and let the next connection raise the change flag
+      localIP = "";
+      localIPv4 = 0;
     }
 
     // setAutoReconnect(true) already retries in the background. Calling
     // WiFi.reconnect() on a short timer can cancel an attempt in progress
     // (core 2.x disconnects first), so a manual restart is only a last resort:
     // the link has been down for WIFI_FORCE_RECONNECT_AFTER and no association
-    // is in progress (WL_IDLE_STATUS means the stack is still connecting).
-    if (status != WL_IDLE_STATUS && now - linkDownSince >= WIFI_FORCE_RECONNECT_AFTER) {
+    // is in progress (WL_IDLE_STATUS means the stack is still connecting). If
+    // the link stays down for WIFI_FORCE_RECONNECT_HARD_CAP the restart is
+    // forced whatever the status.
+    unsigned long downFor = now - linkDownSince;
+    bool waitedLongEnough = downFor >= WIFI_FORCE_RECONNECT_AFTER && status != WL_IDLE_STATUS;
+    if (waitedLongEnough || downFor >= WIFI_FORCE_RECONNECT_HARD_CAP) {
       linkDownSince = now;
       Serial.println("WiFi still down, restarting the connection...");
       WiFi.disconnect();
+      applyStaticIPConfig();
       WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
       WiFi.setAutoReconnect(true);
     }

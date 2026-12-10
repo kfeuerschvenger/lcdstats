@@ -66,6 +66,7 @@ public:
 
 private:
   void setupWiFi();
+  void applyStaticIPConfig();
   bool handleClient();
   bool readJsonHeader(DynamicJsonDocument& doc);
   bool readBinaryPayload(uint8_t* buffer, uint32_t length);
