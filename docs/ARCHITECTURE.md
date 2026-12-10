@@ -51,7 +51,7 @@ flowchart LR
 
 ## Frame flow
 
-1. The main loop targets 30 FPS. Each iteration sleeps to the frame budget and updates the screen manager with the elapsed time.
+1. The main loop targets 30 FPS on absolute deadlines: each frame is due one period after the previous deadline, so a late wake-up never lowers the rate, and a loop more than one period behind restarts its schedule from now instead of bursting. The wait is on a `threading.Event`, which the ESP32 next-screen callback and the shutdown flag set, so both are served immediately instead of at the next frame boundary. The loop then updates the screen manager with the elapsed time.
 2. The screen manager runs the button state machine, applies any next-screen request raised by another thread, and updates the current screen only when the display is on.
 3. `FrameCache.compose` asks the manager for a cache key. A key equal to the previous one, with the same size, returns the stored frame. `None` means "cannot say" and the frame is composed every time.
 4. `compose_frame` draws on a transparent RGBA canvas, alpha-composites it over opaque black and converts to RGB, so drivers always receive an opaque image.

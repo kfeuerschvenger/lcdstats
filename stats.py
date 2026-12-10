@@ -10,7 +10,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import FrameType
 
@@ -36,8 +36,22 @@ HEARTBEAT_ENV = "LCDSTATS_HEARTBEAT_FILE"
 
 _heartbeat_warned = False
 
+# The main loop sleeps on this event between frames. Setting it ends the sleep at once, so a
+# next-screen request from the ESP32 receiver thread or a shutdown does not wait out the frame.
+wake = threading.Event()
+
+
+class ShutdownEvent(threading.Event):
+    """The shutdown flag. Setting it also wakes the main loop."""
+
+    def set(self) -> None:
+        """Raise the flag and end the loop's sleep."""
+        super().set()
+        wake.set()
+
+
 # Set by the signal handlers and by the window when it is closed
-shutdown = threading.Event()
+shutdown = ShutdownEvent()
 
 
 def signal_handler(sig: int, frame: FrameType | None) -> None:
@@ -126,6 +140,7 @@ def setup_device(
             """Advance to the next screen when the ESP32 asks for it."""
             logger.debug("ESP32 requested next screen (was: %s)", last_screen)
             screen_manager.request_next_screen()
+            wake.set()
 
         def on_request_stop() -> None:
             """Note that the ESP32 asked to stop receiving frames."""
@@ -163,12 +178,25 @@ def main_loop(
     config: Config,
     display_type: str,
     heartbeat_path: Path | None = None,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    wake_event: threading.Event | None = None,
 ) -> None:
-    """Run frames until shutdown is requested or the window closes."""
+    """
+    Run frames until shutdown is requested or the window closes.
+
+    Frames are paced on absolute deadlines: each one is due a period after the previous deadline, so
+    the wake-up latency of a sleep never accumulates into a lower frame rate. A loop that falls more
+    than a period behind restarts its schedule from now instead of running frames back to back. The
+    sleep is an event wait, so ``wake`` (a next-screen request or a shutdown) cuts it short and the
+    request is served at once. ``clock`` and ``wake_event`` are injectable for tests.
+    """
     size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
     frame_duration = 1 / config.app.FPS
+    wake_up = wake if wake_event is None else wake_event
 
-    last_frame_time = time.monotonic()
+    last_frame_time = clock()
+    next_deadline = last_frame_time
     frame_count = 0
     fps_timer = last_frame_time
     frame_cache = FrameCache()
@@ -183,13 +211,22 @@ def main_loop(
             logger.info("Display window closed")
             break
 
-        elapsed = time.monotonic() - last_frame_time
-        if elapsed < frame_duration:
-            time.sleep(frame_duration - elapsed)
+        woken = False
+        remaining = next_deadline - clock()
+        if remaining > 0:
+            woken = wake_up.wait(remaining)
+        # Clear before updating: a request raised from here on is served by this very frame
+        wake_up.clear()
+        if shutdown.is_set():
+            break
 
-        current_time = time.monotonic()
+        current_time = clock()
         delta_time = current_time - last_frame_time
         last_frame_time = current_time
+        if woken or current_time - next_deadline > frame_duration:
+            next_deadline = current_time + frame_duration
+        else:
+            next_deadline += frame_duration
 
         screen_manager.update(delta_time)
         frame, changed = frame_cache.compose(screen_manager, size)

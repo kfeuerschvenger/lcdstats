@@ -350,3 +350,155 @@ class TestMainLoop:
         stats.main_loop(RecordingDevice(), manager, fast_config, "esp32", tmp_path / "missing" / "heartbeat")
 
         assert manager.updates == 20
+
+
+class FakeClock:
+    """A monotonic clock that only moves when the fake event waits or a test advances it."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeWake:
+    """
+    Stands in for the loop's wake event. ``wait`` advances the clock instead of sleeping.
+
+    ``oversleep`` models the lateness of a real sleep. ``interrupt_on`` lists the 1-based wait
+    numbers that are cut short, with the fraction of the timeout that elapses before the wake.
+    """
+
+    def __init__(self, clock, oversleep=0.0, interrupt_on=None):
+        self.clock = clock
+        self.oversleep = oversleep
+        self.interrupt_on = interrupt_on or {}
+        self.waits = 0
+
+    def wait(self, timeout):
+        self.waits += 1
+        if self.waits in self.interrupt_on:
+            self.clock.now += timeout * self.interrupt_on[self.waits]
+            return True
+        self.clock.now += timeout + self.oversleep
+        return False
+
+    def clear(self):
+        pass
+
+
+class TimedManager(FakeManager):
+    """Records the clock at every update and can stall one frame to model a slow compose."""
+
+    def __init__(self, clock, frames, stall_at=None, stall=0.0):
+        super().__init__(("k",), updates_before_shutdown=frames)
+        self.clock = clock
+        self.times = []
+        self.stall_at = stall_at
+        self.stall = stall
+
+    def update(self, delta):
+        self.times.append(self.clock.now)
+        if self.updates + 1 == self.stall_at:
+            self.clock.now += self.stall
+        super().update(delta)
+
+    def gaps(self):
+        return [later - earlier for earlier, later in zip(self.times, self.times[1:], strict=False)]
+
+
+class TestFramePacing:
+    PERIOD = 1 / 30
+
+    @pytest.fixture
+    def config(self):
+        config = load_config(ENV)
+        return replace(config, app=replace(config.app, FPS=30))
+
+    @pytest.fixture(autouse=True)
+    def clean_shutdown_flag(self):
+        stats.shutdown.clear()
+        yield
+        stats.shutdown.clear()
+
+    def run(self, config, manager, clock, wake):
+        stats.main_loop(RecordingDevice(), manager, config, "esp32", clock=clock, wake_event=wake)
+
+    def test_a_late_wake_up_does_not_accumulate_into_drift(self, config):
+        clock = FakeClock()
+        manager = TimedManager(clock, 300)
+
+        self.run(config, manager, clock, FakeWake(clock, oversleep=0.002))
+
+        # Every frame is 2 ms late, but none is later than 2 ms after its own deadline
+        for index, time_of in enumerate(manager.times[1:], start=1):
+            assert time_of - manager.times[0] == pytest.approx(index * self.PERIOD + 0.002, abs=1e-9)
+
+    def test_an_overrun_restarts_the_schedule_instead_of_bursting(self, config):
+        clock = FakeClock()
+        manager = TimedManager(clock, 40, stall_at=10, stall=0.5)
+
+        self.run(config, manager, clock, FakeWake(clock))
+
+        gaps = manager.gaps()
+        assert max(gaps) == pytest.approx(0.5)  # the stalled frame
+        assert min(gaps) == pytest.approx(self.PERIOD, abs=1e-9)  # no frame is shorter than the period
+
+    def test_a_next_screen_request_wakes_the_loop_early(self, config):
+        clock = FakeClock()
+        manager = TimedManager(clock, 12)
+
+        self.run(config, manager, clock, FakeWake(clock, interrupt_on={4: 0.25}))
+
+        gaps = manager.gaps()
+        assert gaps[3] == pytest.approx(self.PERIOD * 0.25)
+        assert gaps[:3] == pytest.approx([self.PERIOD] * 3)
+        assert gaps[4:] == pytest.approx(
+            [self.PERIOD] * len(gaps[4:])
+        )  # the schedule restarts from the early frame
+
+    def test_the_real_wake_event_ends_the_sleep_when_shutdown_is_requested(self):
+        config = load_config(ENV)
+        config = replace(config, app=replace(config.app, FPS=1))
+        manager = FakeManager(("k",), updates_before_shutdown=1000)
+        timer = threading.Timer(0.1, stats.shutdown.set)
+
+        begin = time.monotonic()
+        timer.start()
+        stats.main_loop(RecordingDevice(), manager, config, "esp32")
+        timer.join()
+
+        assert time.monotonic() - begin < 0.6  # a plain sleep would have waited out the second
+        assert manager.updates == 1
+
+    def test_setting_the_shutdown_flag_sets_the_wake_event(self):
+        stats.wake.clear()
+        stats.shutdown.set()
+        assert stats.wake.is_set()
+        stats.wake.clear()
+
+    def test_the_esp32_next_screen_callback_wakes_the_loop(self, monkeypatch):
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                self.on_request_next_screen = None
+                self.on_request_stop_sending = None
+
+        class Manager:
+            requests = 0
+
+            def request_next_screen(self):
+                self.requests += 1
+
+        monkeypatch.setitem(
+            sys.modules, "devices.esp32_wifi_display", types.SimpleNamespace(ESP32WiFiDisplay=FakeClient)
+        )
+        manager = Manager()
+        stats.wake.clear()
+
+        device = stats.setup_device(load_config(ENV), "esp32", None, manager, "192.0.2.1")  # type: ignore[arg-type]
+        device.on_request_next_screen("screen1")  # type: ignore[attr-defined]
+
+        assert manager.requests == 1
+        assert stats.wake.is_set()
+        stats.wake.clear()
