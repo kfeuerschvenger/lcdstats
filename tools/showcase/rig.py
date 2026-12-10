@@ -25,7 +25,8 @@ DOCUMENTATION_NETWORKS = tuple(
     ipaddress.ip_network(network) for network in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
 )
 
-SYSTEM, WEATHER, DOCKER, DUCK = range(4)
+SCREEN_COUNT = 4
+SYSTEM, WEATHER, DOCKER, DUCK = range(SCREEN_COUNT)
 
 
 class ShowcaseError(Exception):
@@ -84,13 +85,15 @@ def _check_address(label: str, value: str) -> None:
     try:
         address = ipaddress.ip_address(value)
     except ValueError as error:
-        raise ShowcaseError(f"{label} is not an IP address: {value!r}") from error
+        raise ShowcaseError(f"{label} is not an IP address") from error
     if not any(address in network for network in DOCUMENTATION_NETWORKS):
-        raise ShowcaseError(f"{label} {value} is outside the RFC 5737 documentation ranges")
+        raise ShowcaseError(f"{label} is outside the RFC 5737 documentation ranges")
 
 
 def _check_screens_use(providers: Providers, screens: list[Screen]) -> None:
     """The screens must read the checked providers, not some other instance."""
+    if len(screens) < SCREEN_COUNT:
+        raise ShowcaseError(f"expected {SCREEN_COUNT} screens, got {len(screens)}")
     wired = (
         (screens[SYSTEM], "metrics", providers.metrics),
         (screens[WEATHER], "weather", providers.weather),

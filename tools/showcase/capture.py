@@ -70,7 +70,7 @@ def run(out_dir: Path, slugs: Sequence[str]) -> int:
             # reported as FAIL and turns the exit code non-zero
             logger.debug("shot %s failed", slug, exc_info=True)
             failures += 1
-            print(f"FAIL {slug}: {error}")
+            print(f"FAIL {slug}: {type(error).__name__}: {error}")
         else:
             print(f"OK   {slug}: {', '.join(path.name for path in files)}")
     return 1 if failures else 0

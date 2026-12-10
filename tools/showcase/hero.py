@@ -37,31 +37,45 @@ class Step:
     held: bool = False
 
 
-_APP = AppConfig()
 # How far below the long press threshold the final hold is released, so it never completes
 RING_MARGIN = 0.5
 
-# A short press registers on release. A press released before the long press threshold counts as
-# a short press too, so the ring that ends the script also carries the display back to screen one
-# and the animation loops without a jump. The short press stays well above the debounce time.
-SHORT_PRESS = Step(max(0.2, 4 * _APP.DEBOUNCE_SECONDS), held=True)
-HERO_SCRIPT = (
-    # System screen
-    Step(1.8),
-    # Weather
-    SHORT_PRESS,
-    Step(1.8),
-    # Docker, long enough for both pages
-    SHORT_PRESS,
-    Step(6.0),
-    # The duck, two dance loops
-    SHORT_PRESS,
-    Step(2.0),
-    # Long press: the ring fills and the button is released before it completes
-    Step(_APP.LONG_PRESS_THRESHOLD - RING_MARGIN, held=True),
-    # Back on the system screen
-    Step(0.4),
-)
+
+def short_press(app: AppConfig) -> Step:
+    """
+    A press that registers as a short press on release.
+
+    It stays well above the debounce time of the rig configuration.
+    """
+    return Step(max(0.2, 4 * app.DEBOUNCE_SECONDS), held=True)
+
+
+def make_script(app: AppConfig) -> tuple[Step, ...]:
+    """
+    The hero script for one configuration.
+
+    A press released before the long press threshold counts as a short press too, so the ring
+    that ends the script also carries the display back to screen one and the animation loops
+    without a jump.
+    """
+    press = short_press(app)
+    return (
+        # System screen
+        Step(1.8),
+        # Weather
+        press,
+        Step(1.8),
+        # Docker, long enough for both pages
+        press,
+        Step(6.0),
+        # The duck, two dance loops
+        press,
+        Step(2.0),
+        # Long press: the ring fills and the button is released before it completes
+        Step(app.LONG_PRESS_THRESHOLD - RING_MARGIN, held=True),
+        # Back on the system screen
+        Step(0.4),
+    )
 
 
 class SimulatedButton:
@@ -82,28 +96,42 @@ def build_manager(rig: Rig, button: SimulatedButton) -> ScreenManager:
     return ScreenManager(rig.screens, handler, app=rig.config.app, visual=rig.config.visual)
 
 
-def hero_frames(rig: Rig, frame: LcdFrame, script: tuple[Step, ...] = HERO_SCRIPT) -> Iterator[Image.Image]:
-    """Yield one framed image per application frame, at the application frame rate."""
-    assert_demo(rig.config, rig.providers, rig.screens)
+def step_script(rig: Rig, script: tuple[Step, ...]) -> Iterator[ScreenManager]:
+    """
+    Drive a real manager through the script and yield it once per application frame.
+
+    The device must stay on for the whole run: a long press that completed would power it off
+    and the rest of the animation would show a blank screen.
+    """
     threshold = rig.config.app.LONG_PRESS_THRESHOLD
     for step in script:
         if step.held and step.seconds >= threshold:
             raise ShowcaseError(f"a {step.seconds}s hold would complete the {threshold}s long press")
     fps = rig.config.app.FPS
-    size = (rig.config.hardware.SCREEN_WIDTH, rig.config.hardware.SCREEN_HEIGHT)
     button = SimulatedButton()
     manager = build_manager(rig, button)
-    cache = FrameCache()
-    framed: Image.Image | None = None
     for step in script:
         button.down = step.held
         for _ in range(round(step.seconds * fps)):
             rig.clock.advance(1 / fps)
             manager.update(1 / fps)
-            image, changed = cache.compose(manager, size)
-            if changed or framed is None:
-                framed = frame.render(upscale(image)).convert("RGB")
-            yield framed
+            if not manager.device_on:
+                raise ShowcaseError("the device turned off during the hero script")
+            yield manager
+
+
+def hero_frames(rig: Rig, frame: LcdFrame, script: tuple[Step, ...] | None = None) -> Iterator[Image.Image]:
+    """Yield one framed image per application frame, at the application frame rate."""
+    assert_demo(rig.config, rig.providers, rig.screens)
+    steps = script if script is not None else make_script(rig.config.app)
+    size = (rig.config.hardware.SCREEN_WIDTH, rig.config.hardware.SCREEN_HEIGHT)
+    cache = FrameCache()
+    framed: Image.Image | None = None
+    for manager in step_script(rig, steps):
+        image, changed = cache.compose(manager, size)
+        if changed or framed is None:
+            framed = frame.render(upscale(image)).convert("RGB")
+        yield framed
 
 
 def write_frames(frames: Iterator[Image.Image], directory: Path) -> int:
@@ -196,4 +224,25 @@ def capture_hero(rig: Rig, out_dir: Path, ffmpeg: str) -> list[Path]:
         encode_mp4(ffmpeg, frames, fps, built[1])
         # Both encodes succeeded and the size check passed: only now is out_dir touched
         out_dir.mkdir(parents=True, exist_ok=True)
-        return [Path(shutil.move(str(path), out_dir / path.name)) for path in built]
+        return _publish(built, out_dir)
+
+
+def _publish(built: tuple[Path, ...], out_dir: Path) -> list[Path]:
+    """
+    Put the built files into ``out_dir`` as a pair.
+
+    Both are first copied under hidden names in ``out_dir``, so a failed copy leaves the
+    existing files alone. ``os.replace`` then swaps each one in; the hidden names are removed
+    on any failure.
+    """
+    staged = [out_dir / f".{path.name}.tmp" for path in built]
+    try:
+        for path, temp in zip(built, staged, strict=True):
+            shutil.copyfile(path, temp)
+        targets = [out_dir / path.name for path in built]
+        for temp, target in zip(staged, targets, strict=True):
+            os.replace(temp, target)
+    finally:
+        for temp in staged:
+            temp.unlink(missing_ok=True)
+    return targets
