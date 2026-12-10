@@ -159,6 +159,7 @@ class ESP32WiFiDisplay(Device):
         self._log_lock = threading.Lock()
         self._window_start: float | None = None
         self._last_quiet_log = 0.0
+        self._last_level = logging.INFO
 
         logger.info("Initializing ESP32 WiFi Display client for %s:%s", host, port)
         self._supervisor = threading.Thread(target=self._supervise, name="esp32-supervisor", daemon=True)
@@ -205,11 +206,13 @@ class ESP32WiFiDisplay(Device):
     def _log_attempt(self, message: str, level: int = logging.INFO) -> None:
         """
         Log connection attempts verbosely for the first ``VERBOSE_LOG_DURATION`` of an outage, then
-        once an hour with the latest message. The window starts at the first attempt after each
-        successful connection, so every outage is reported in full.
+        once an hour with the latest message, at the level of that message. The window restarts
+        once a connection has proven stable, so every outage is reported in full while a firmware
+        that handshakes and then drops the link cannot flood the log.
         """
         now = time.monotonic()
         with self._log_lock:
+            self._last_level = level
             if self._window_start is None:
                 self._window_start = now
                 self._last_quiet_log = now
@@ -223,7 +226,7 @@ class ESP32WiFiDisplay(Device):
         if quiet is None:
             logger.log(level, message)
         else:
-            logger.info("%s", quiet)
+            logger.log(level, "%s", quiet)
 
     def _restart_log_window(self) -> None:
         """Give the next outage its own verbose window."""
@@ -261,12 +264,14 @@ class ESP32WiFiDisplay(Device):
         if self._connected_at is not None:
             if time.monotonic() - self._connected_at >= STABLE_CONNECTION_SECONDS:
                 self._attempt = 0
+                self._restart_log_window()
             self._connected_at = None
         elif self._connect():
             self._connected_at = time.monotonic()
             return False
         elif not self.reconnect_indefinitely:
-            logger.info("Stopped reconnection attempts")
+            if not self._closed.is_set():
+                logger.info("Stopped reconnection attempts")
             return True
         return self._wait_to_reconnect()
 
@@ -345,8 +350,6 @@ class ESP32WiFiDisplay(Device):
             if self._closed.is_set():
                 sock.close()
                 return None
-            # Reset before the connection becomes visible, so a loss can never log into the old window
-            self._restart_log_window()
             self._generation += 1
             conn = _Connection(sock, self._generation, handshake["width"], handshake["height"])
             self._conn = conn
@@ -570,7 +573,7 @@ class ESP32WiFiDisplay(Device):
                 self.failed_sends = 0
                 return True
             self.failed_sends += 1
-            logger.warning("Display send failed, retry %s/%s", attempt, MAX_RETRIES)
+            logger.warning("Display send attempt %s/%s failed", attempt, MAX_RETRIES)
             # A close during the pause ends the next iteration at its first check
             if attempt < MAX_RETRIES:
                 self._closed.wait(RETRY_DELAY)
