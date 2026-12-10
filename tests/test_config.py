@@ -83,8 +83,8 @@ def test_panel_offsets_default_to_zero_and_are_configurable():
 @pytest.mark.parametrize("name", ["PANEL_COLUMN_OFFSET", "PANEL_ROW_OFFSET"])
 @pytest.mark.parametrize("value", ["-1", "65", "two"])
 def test_an_invalid_panel_offset_is_rejected(name, value):
-    hardware = load_config({name: value}).hardware
     config = load_config({name: value})
+    hardware = config.hardware
     assert (hardware.COLUMN_OFFSET, hardware.ROW_OFFSET) == (0, 0)
     assert any(name in problem for problem in config.problems)
 

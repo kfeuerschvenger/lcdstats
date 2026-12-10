@@ -271,6 +271,12 @@ def test_the_highest_offsets_and_integral_floats_are_accepted(driver):
     assert (display.column_offset, display.row_offset) == (64, 64)
 
 
+def test_numpy_integer_offsets_are_accepted(driver):
+    display = driver.ILI9163(column_offset=np.int64(2), row_offset=np.uint8(3))
+    assert (display.column_offset, display.row_offset) == (2, 3)
+    assert type(display.column_offset) is int
+
+
 def test_buffers_have_the_panel_shape(driver):
     display = driver.ILI9163(width=128, height=128)
     assert display.front_buffer.shape == (128, 128)

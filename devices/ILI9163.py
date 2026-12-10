@@ -3,6 +3,7 @@ ILI9163 LCD display driver for Raspberry Pi.
 """
 
 import contextlib
+import numbers
 import time
 
 import numpy as np
@@ -70,7 +71,7 @@ ROTATION_MADCTL = {
 
 def _validate_offset(name: str, value: object) -> int:
     """Return ``value`` as an int if it is a whole number from 0 to MAX_OFFSET, else raise ValueError."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (numbers.Integral, float)):
         raise ValueError(f"{name} must be a number, got {value!r}")
     if isinstance(value, float) and not value.is_integer():
         raise ValueError(f"{name} must be a whole number, got {value!r}")
