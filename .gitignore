@@ -62,3 +62,4 @@ htmlcov/
 .no-telemetry
 docs/private/
 .atl/
+.claude/worktrees/
