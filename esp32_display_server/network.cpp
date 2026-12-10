@@ -13,7 +13,9 @@ NetworkManager::NetworkManager() {
   server = nullptr;
   client = nullptr;
   handshakeSent = false;
+  frameBuffer = nullptr;
   onDisplayData = nullptr;
+  onFrameAborted = nullptr;
   onConnectionChange = nullptr;
   lastScreenId = "";
   lastClientCheck = 0;
@@ -405,24 +407,30 @@ bool NetworkManager::handleClient() {
     // Send ready response
     sendResponse("ready", CODE_OK, "Waiting for payload");
     
-    // Read binary payload
-    uint8_t* payloadBuffer = new uint8_t[length];
-    bool success = readBinaryPayload(payloadBuffer, length);
-    
+    if (!frameBuffer) {
+      sendResponse("error", CODE_INTERNAL_ERROR, "No frame buffer");
+      return false;
+    }
+
+    // Read the payload straight into the display buffer: the wire format is RGB565, little
+    // endian, which is the native order of the ESP32, so no copy or conversion is needed.
+    // screenId points into doc, which stays alive until this function returns.
+    bool success = readBinaryPayload((uint8_t*)frameBuffer, length);
+
     if (!success) {
-      delete[] payloadBuffer;
+      // The buffer now holds part of a frame: keep it off the panel until a whole one arrives
+      if (onFrameAborted) {
+        onFrameAborted();
+      }
       sendResponse("error", CODE_FRAGMENT_MISSING, "Incomplete payload");
       return false;
     }
-    
-    // Convert to RGB565 and call callback
+
     if (onDisplayData) {
-      uint16_t* rgb565Buffer = (uint16_t*)payloadBuffer;
-      onDisplayData(rgb565Buffer, screenId);
+      onDisplayData(frameBuffer, screenId);
       lastScreenId = String(screenId);
     }
-    
-    delete[] payloadBuffer;
+
     sendResponse("ok", CODE_OK, "displayed", screenId);
     return true;
     

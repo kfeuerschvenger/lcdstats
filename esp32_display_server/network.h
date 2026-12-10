@@ -19,7 +19,8 @@ private:
   String localIP;
   bool handshakeSent;
   String lastScreenId;
-  
+  uint16_t* frameBuffer;
+
   // Connection health tracking
   unsigned long lastClientCheck;
   int consecutiveErrors;
@@ -60,8 +61,14 @@ public:
   void sendHandshake();
   void sendCommand(const char* command, const char* extra = nullptr);
   
-  // Callback for received display data
+  // Where a DISPLAY payload is received: EXPECTED_PAYLOAD_SIZE bytes, RGB565 in native
+  // (little endian) order. Pass the display buffer to receive frames with no copy.
+  void setFrameBuffer(uint16_t* buffer) { frameBuffer = buffer; }
+
+  // Callback for a fully received frame. ``buffer`` is the buffer given to setFrameBuffer.
   void (*onDisplayData)(uint16_t* buffer, const char* screenId);
+  // Callback for a frame that did not arrive in full: the frame buffer holds part of it
+  void (*onFrameAborted)();
   void (*onConnectionChange)(bool connected);
 
 private:

@@ -178,7 +178,7 @@ The waiting screen text is English: `Disconnected`, `Waiting for`, `client...`, 
 
 ### Protocol handling
 
-One client at a time, with Nagle's algorithm disabled. The firmware sends the handshake on accept, reads one JSON line per command, and validates `DISPLAY` against the expected payload size. The payload is read with a 5 s timeout. Three consecutive handler failures disconnect the client, and a health check every 5 s drops a dead one. Each frame uses a 32768 byte heap buffer that is freed after the callback. The wire format is described in [ARCHITECTURE.md](ARCHITECTURE.md#the-esp32-protocol).
+One client at a time, with Nagle's algorithm disabled. The firmware sends the handshake on accept, reads one JSON line per command, and validates `DISPLAY` against the expected payload size. The payload is read with a 5 s timeout. Three consecutive handler failures disconnect the client, and a health check every 5 s drops a dead one. The payload is received straight into the display buffer, with no per-frame allocation or copy: the wire format is little endian RGB565, which is the native order of the ESP32, and `update()` swaps the bytes for the transfer and swaps them back. A payload that does not arrive in full leaves the buffer torn, so the driver marks it invalid and `update()` does nothing until a complete frame or a full redraw replaces it. The panel keeps the last complete frame in the meantime. The wire format is described in [ARCHITECTURE.md](ARCHITECTURE.md#the-esp32-protocol).
 
 ### Differences from the Python driver
 
