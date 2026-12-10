@@ -258,10 +258,17 @@ def test_the_offsets_carry_into_the_high_byte(driver):
     assert window_writes(spi)[0] == bytes([0x2A, 0, 164, 1, 8])
 
 
-def test_negative_offsets_are_rejected(driver):
+@pytest.mark.parametrize("name", ["column_offset", "row_offset"])
+@pytest.mark.parametrize("value", [-1, 65, True, 2.5, "2", None])
+def test_invalid_offsets_are_rejected(driver, name, value):
     with pytest.raises(ValueError):
-        driver.ILI9163(column_offset=-1)
+        driver.ILI9163(**{name: value})
     assert not FakeGpio.instances
+
+
+def test_the_highest_offsets_and_integral_floats_are_accepted(driver):
+    display = driver.ILI9163(column_offset=64.0, row_offset=64)
+    assert (display.column_offset, display.row_offset) == (64, 64)
 
 
 def test_buffers_have_the_panel_shape(driver):
