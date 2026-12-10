@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from bootstrap import build_screens
+from config.config import PROJECT_ROOT
 from providers.models import (
     ContainerInfo,
     ContainerState,
@@ -262,6 +263,18 @@ class TestFourthScreen:
         self.make_gif(path, [100, 100])
         FourthScreen(context, gif_path=str(path))
         path.unlink()  # fails on Windows if the file is still open
+
+    def test_the_shipped_duck_gif_loads_and_animates(self, context):
+        shipped = PROJECT_ROOT / "resources" / "duck.gif"
+        with Image.open(shipped) as gif:
+            assert gif.size == SIZE
+            assert gif.n_frames == 6
+        screen = FourthScreen(context, gif_path=str(shipped))
+        assert len(screen.frames) == 6
+        assert all(frame.size == SIZE for frame in screen.frames)
+        assert screen.durations == pytest.approx([0.16, 0.14, 0.16, 0.32, 0.14, 0.32])
+        screen.update(0.17)
+        assert screen.current_frame_index == 1
 
 
 def test_default_gif_path_comes_from_the_configuration(context):
