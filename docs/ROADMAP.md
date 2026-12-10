@@ -22,7 +22,6 @@ flowchart LR
 
 Findings from reading the ESP32 sketch, still to fix:
 
-- **Shared buffer swapped in place.** `display.cpp` swaps the byte order of the shared buffer in `update()`. A later `update()` without a new payload, such as the progress ring being redrawn, would work on bytes that are already swapped.
 - **Plain text credentials.** The network password sits in `config.h` in plain text and the protocol has no authentication. A shared secret in the handshake would close that.
 
 ## Hardware validation
