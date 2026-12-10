@@ -30,6 +30,13 @@ COLOR_BLACK = 0x0000
 SPI_SPEED_HZ = 30_000_000
 SPI_MODE = 0b11
 
+# A failing SPI bus is reported at most this often, in seconds
+ERROR_LOG_INTERVAL = 30.0
+
+# Pause before the next full-frame write after a failure: 0.5 s, doubling, capped at 10 s
+RETRY_BACKOFF_BASE = 0.5
+MAX_RETRY_BACKOFF = 10.0
+
 # Display command constants
 CMD_SWRESET = 0x01
 CMD_SLPOUT = 0x11
@@ -55,6 +62,11 @@ ROTATION_MADCTL = {
     180: 0xC8,  # MY | MX | BGR
     270: 0x68,  # MY | MV | BGR
 }
+
+
+def _now() -> float:
+    """Monotonic seconds. A function of its own so tests can move time."""
+    return time.monotonic()
 
 
 class ILI9163(Device):
@@ -101,6 +113,12 @@ class ILI9163(Device):
         self.back_buffer: np.ndarray = np.zeros_like(self.front_buffer)
         self._display_ready = False
         self._frame_on_panel = False
+
+        # Failure throttling, see _record_failure
+        self._failures = 0
+        self._suppressed = 0
+        self._last_error_log = float("-inf")
+        self._retry_at = 0.0
 
         try:
             self.dc = GPIO(GPIO_CHIP_PATH, dc_pin, "out")
@@ -231,6 +249,9 @@ class ILI9163(Device):
         Args:
             image (PIL.Image.Image): Input image to display.
         """
+        now = _now()
+        if now < self._retry_at:
+            return
         try:
             packed = pack_rgb565(image, (self.width, self.height))
             if self._frame_on_panel and np.array_equal(packed, self.front_buffer):
@@ -238,7 +259,31 @@ class ILI9163(Device):
             np.copyto(self.back_buffer, packed)
             self.update()
         except Exception as error:
-            logger.error(f"Failed to display image: {error}")
+            self._record_failure(now, error)
+        else:
+            if self._failures:
+                logger.info(f"Display recovered after {self._failures} failed frames")
+                self._failures = 0
+                self._retry_at = 0.0
+
+    def _record_failure(self, now: float, error: Exception) -> None:
+        """
+        Log a failed frame without flooding the log, and back off before the next full-frame write.
+
+        The first failure is logged at once, then at most one line per ``ERROR_LOG_INTERVAL`` with
+        the number of frames lost since. Each consecutive failure doubles the pause, up to
+        ``MAX_RETRY_BACKOFF``, instead of repeating a full-frame write at the render rate.
+        """
+        self._failures += 1
+        self._suppressed += 1
+        if now - self._last_error_log >= ERROR_LOG_INTERVAL:
+            logger.error(
+                f"Failed to display image: {error} ({self._suppressed} failed frames since the last report)"
+            )
+            self._last_error_log = now
+            self._suppressed = 0
+        backoff = min(MAX_RETRY_BACKOFF, RETRY_BACKOFF_BASE * 2 ** (self._failures - 1))
+        self._retry_at = now + backoff
 
     def swap_buffers(self) -> None:
         """Copy the back buffer into the front buffer."""

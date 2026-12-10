@@ -97,13 +97,20 @@ class Harness:
         self.firmware_options = firmware_options
         self.firmwares: list[FakeFirmware] = []
         self.refuse = False
+        self.errors: list[Exception] = []  # raised by the next connection attempts, one each
+        self.attempts = 0
+        self.connect_times: list[float] = []
 
     def connector(self, host, port, timeout):
+        self.attempts += 1
+        if self.errors:
+            raise self.errors.pop(0)
         if self.refuse:
             raise ConnectionRefusedError("refused")
         client, server = socket.socketpair()
         firmware = FakeFirmware(server, **self.firmware_options)
         self.firmwares.append(firmware)
+        self.connect_times.append(time.monotonic())
         firmware.thread.start()
         return client
 
@@ -111,6 +118,7 @@ class Harness:
 @pytest.fixture(autouse=True)
 def fast_timings(monkeypatch):
     monkeypatch.setattr(esp32, "RECONNECT_DELAYS", [0.02])
+    monkeypatch.setattr(esp32, "MIN_RECONNECT_DELAY", 0.01)
     monkeypatch.setattr(esp32, "RETRY_DELAY", 0.01)
     monkeypatch.setattr(esp32, "RECEIVE_POLL", 0.05)
 
@@ -131,6 +139,19 @@ def make_display():
 
 def red(size=(128, 128)):
     return Image.new("RGB", size, (255, 0, 0))
+
+
+def blue(size=(128, 128)):
+    return Image.new("RGB", size, (0, 0, 255))
+
+
+RED_FIRST_BYTES = bytes([0x00, 0xF8])
+BLUE_FIRST_BYTES = bytes([0x1F, 0x00])
+
+
+def sent_colors(firmware):
+    """The first two payload bytes of every frame the firmware received, in order."""
+    return [payload[:2] for _, payload in list(firmware.frames)]
 
 
 def test_a_frame_arrives_as_little_endian_rgb565_with_its_screen_id(make_display):
@@ -154,10 +175,11 @@ def test_an_identical_frame_is_not_sent_again_but_a_changed_one_is(make_display)
     assert wait_until(lambda: len(harness.firmwares[0].frames) == 1)
     for _ in range(5):
         display.display(red())
-    time.sleep(0.1)
-    assert len(harness.firmwares[0].frames) == 1
-    display.display(Image.new("RGB", (128, 128), (0, 0, 255)))
-    assert wait_until(lambda: len(harness.firmwares[0].frames) == 2)
+    # Frames go out in order, so once the blue one has arrived any duplicate red would show before it
+    display.display(blue())
+    assert wait_until(lambda: len(harness.firmwares[0].frames) >= 2)
+    assert wait_until(lambda: not display._sending and display._pending is None)
+    assert sent_colors(harness.firmwares[0]) == [RED_FIRST_BYTES, BLUE_FIRST_BYTES]
 
 
 def test_an_unchanged_frame_is_resent_after_the_keepalive_interval(make_display, monkeypatch):
@@ -167,9 +189,12 @@ def test_an_unchanged_frame_is_resent_after_the_keepalive_interval(make_display,
     assert wait_until(lambda: display.connected)
     display.display(red())
     assert wait_until(lambda: len(harness.firmwares[0].frames) == 1)
-    time.sleep(0.1)
-    display.display(red())
-    assert wait_until(lambda: len(harness.firmwares[0].frames) == 2)
+
+    def resubmit_and_count():
+        display.display(red())
+        return len(harness.firmwares[0].frames) == 2
+
+    assert wait_until(resubmit_and_count)
 
 
 def test_display_never_blocks_on_a_silent_firmware(make_display, monkeypatch):
@@ -193,7 +218,11 @@ def test_a_dropped_connection_causes_exactly_one_reconnect(make_display, monkeyp
     harness.firmwares[0].drop_after_header = True
     display.display(red())  # the firmware hangs up mid exchange: sender and receiver both notice
     assert wait_until(lambda: len(harness.firmwares) == 2 and display.connected)
-    time.sleep(0.3)  # a duplicate reconnect would show up as a third connection
+
+    # A frame delivered on the new connection proves the supervisor is idle again. A duplicate
+    # reconnect would have replaced this connection and shown up as a third firmware.
+    display.display(blue())
+    assert wait_until(lambda: harness.firmwares[1].frames)
     assert len(harness.firmwares) == 2
     assert display._conn.generation == first_generation + 1
 
@@ -213,8 +242,10 @@ def test_frames_are_dropped_while_disconnected_and_flow_after_reconnect(make_dis
     harness = Harness()
     harness.refuse = True
     display = make_display(harness)
-    time.sleep(0.1)
+    assert wait_until(lambda: harness.attempts >= 2)  # the supervisor has retried and failed
     display.display(red())  # no connection, nothing queued
+    assert display._pending is None
+    assert display._submitted is None
     harness.refuse = False
     assert wait_until(lambda: display.connected)
     display.display(red())
@@ -229,7 +260,8 @@ def test_an_incompatible_handshake_is_rejected(make_display, options):
     harness = Harness(**options)
     display = make_display(harness, reconnect_indefinitely=False)
     assert wait_until(lambda: len(harness.firmwares) == 1)
-    time.sleep(0.2)
+    # With reconnects disabled the supervisor ends after the rejected handshake
+    assert wait_until(lambda: not display._supervisor.is_alive())
     assert not display.connected
     assert len(harness.firmwares) == 1  # reconnect_indefinitely=False stops after one attempt
 
@@ -257,14 +289,19 @@ def test_firmware_commands_reach_the_callbacks(make_display):
 def test_a_failing_callback_does_not_kill_the_receiver(make_display):
     harness = Harness()
     display = make_display(harness)
+    calls = []
 
     def boom(last):
+        calls.append(last)
         raise RuntimeError("callback bug")
 
     display.on_request_next_screen = boom
     assert wait_until(lambda: display.connected)
     harness.firmwares[0].send({"command": "REQUEST_NEXT_SCREEN", "last": "screen1"})
-    time.sleep(0.1)
+    assert wait_until(lambda: calls == ["screen1"])
+    # The receiver survived the exception if it still delivers the next command
+    harness.firmwares[0].send({"command": "REQUEST_NEXT_SCREEN", "last": "screen2"})
+    assert wait_until(lambda: calls == ["screen1", "screen2"])
     assert display.connected
 
 
@@ -285,3 +322,76 @@ def test_the_chunk_size_is_honored(make_display):
     display.display(red())
     assert wait_until(lambda: harness.firmwares[0].frames)
     assert len(harness.firmwares[0].frames[0][1]) == 128 * 128 * 2
+
+
+def test_a_missing_ready_response_reconnects_instead_of_retrying_on_the_same_stream(
+    make_display, monkeypatch
+):
+    monkeypatch.setattr(esp32, "READY_TIMEOUT", 0.2)
+    harness = Harness(reply=False)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    display.display(red())
+    assert wait_until(lambda: len(harness.firmwares) >= 2)
+
+
+def test_stale_responses_cannot_answer_the_next_exchange(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "READY_TIMEOUT", 0.2)
+    monkeypatch.setattr(esp32, "ACK_TIMEOUT", 30.0)
+    harness = Harness(reply=False)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    first = display._conn
+    first.responses.put({"status": "ready", "code": 0})  # left over from an earlier exchange
+    display.display(red())
+    # Were the stale status accepted, the client would send the payload and wait 30 s for the ack.
+    # Drained, it waits for a fresh ready, times out and reconnects.
+    assert wait_until(lambda: display.connected and display._conn is not first)
+
+
+def test_a_dropped_frame_does_not_suppress_an_identical_one(make_display, monkeypatch):
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    monkeypatch.setattr(display, "_send_with_retries", lambda data, screen_id: False)
+    display.display(red())
+    assert wait_until(lambda: not display._sending and display._pending is None)
+    assert display._submitted is None
+
+
+def test_a_malformed_host_does_not_kill_the_supervisor(make_display):
+    harness = Harness()
+    harness.errors = [UnicodeError("label empty or too long"), UnicodeError("label empty or too long")]
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._supervisor.is_alive()
+    assert harness.attempts == 3
+
+
+def test_an_unexpected_connector_error_does_not_kill_the_supervisor(make_display):
+    harness = Harness()
+    harness.errors = [RuntimeError("connector bug")]
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._supervisor.is_alive()
+
+
+def test_a_lost_connection_is_not_retried_before_the_minimum_delay(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "MIN_RECONNECT_DELAY", 0.3)
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    harness.firmwares[0].sock.close()
+    assert wait_until(lambda: len(harness.firmwares) == 2, timeout=5.0)
+    assert harness.connect_times[1] - harness.connect_times[0] >= 0.25
+
+
+def test_finished_receiver_threads_are_pruned(make_display):
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    for expected in (2, 3, 4):
+        harness.firmwares[-1].sock.close()
+        assert wait_until(lambda expected=expected: len(harness.firmwares) == expected and display.connected)
+    # supervisor, sender, the live receiver and at most one that is still winding down
+    assert len(display._threads) <= 4

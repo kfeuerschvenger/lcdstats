@@ -88,12 +88,15 @@ def test_an_identical_frame_is_not_sent_twice(driver):
     assert len(frame_writes(spi)) == 2
 
 
-def test_a_failed_transfer_does_not_suppress_the_retry(driver):
-    display = driver.ILI9163()
-    spi = FakeSpi.instances[0]
-    spi.writes.clear()
-    image = Image.new("RGB", (128, 128), (255, 255, 255))
+@pytest.fixture
+def moving_time(driver, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(driver, "_now", lambda: now[0])
+    return now
 
+
+def make_flaky(spi):
+    """Make every full-frame write fail until the returned function is called."""
     original = spi.writebytes2
 
     def flaky(data):
@@ -102,10 +105,73 @@ def test_a_failed_transfer_does_not_suppress_the_retry(driver):
         original(data)
 
     spi.writebytes2 = flaky
+
+    def repair():
+        spi.writebytes2 = original
+
+    return repair
+
+
+def test_a_failed_transfer_does_not_suppress_the_retry(driver, moving_time):
+    display = driver.ILI9163()
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    image = Image.new("RGB", (128, 128), (255, 255, 255))
+
+    repair = make_flaky(spi)
     display.display(image)
-    spi.writebytes2 = original
+    repair()
+    moving_time[0] += driver.MAX_RETRY_BACKOFF  # the backoff has passed
     display.display(image)
     assert len(frame_writes(spi)) == 1
+
+
+def test_repeated_failures_are_logged_once_and_back_off(driver, moving_time, caplog):
+    display = driver.ILI9163()
+    spi = FakeSpi.instances[0]
+    attempts = []
+    original = spi.writebytes2
+
+    def counting(data):
+        if len(data) == 128 * 128 * 2:
+            attempts.append(1)
+            raise OSError("bus error")
+        original(data)
+
+    spi.writebytes2 = counting
+    image = Image.new("RGB", (128, 128), (255, 255, 255))
+    with caplog.at_level("ERROR", logger="lcdstats"):
+        for _ in range(100):  # 100 frames inside the first backoff window
+            display.display(image)
+        assert len(attempts) == 1
+        assert len(caplog.records) == 1
+
+        moving_time[0] += driver.MAX_RETRY_BACKOFF
+        display.display(image)  # a second attempt fails, but the log interval has not passed
+        assert len(attempts) == 2
+        assert len(caplog.records) == 1
+
+        moving_time[0] += driver.ERROR_LOG_INTERVAL
+        display.display(image)
+        assert len(caplog.records) == 2
+        assert "2 failed frames" in caplog.records[1].getMessage()
+
+
+def test_the_display_recovers_after_the_bus_does(driver, moving_time):
+    display = driver.ILI9163()
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    image = Image.new("RGB", (128, 128), (200, 100, 50))
+    repair = make_flaky(spi)
+    display.display(image)
+    repair()
+    display.display(image)  # still backing off
+    assert not frame_writes(spi)
+    moving_time[0] += driver.MAX_RETRY_BACKOFF
+    display.display(image)
+    assert len(frame_writes(spi)) == 1
+    display.display(Image.new("RGB", (128, 128), (50, 100, 200)))  # no backoff left
+    assert len(frame_writes(spi)) == 2
 
 
 def test_close_releases_everything_once(driver):
