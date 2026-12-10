@@ -84,8 +84,9 @@ def _check_address(label: str, value: str) -> None:
     """An address on screen must be inside an RFC 5737 documentation range."""
     try:
         address = ipaddress.ip_address(value)
-    except ValueError as error:
-        raise ShowcaseError(f"{label} is not an IP address") from error
+    except ValueError:
+        # Drop the cause: its message repeats the rejected value, which may be real data.
+        raise ShowcaseError(f"{label} is not an IP address") from None
     if not any(address in network for network in DOCUMENTATION_NETWORKS):
         raise ShowcaseError(f"{label} is outside the RFC 5737 documentation ranges")
 

@@ -229,11 +229,12 @@ def capture_hero(rig: Rig, out_dir: Path, ffmpeg: str) -> list[Path]:
 
 def _publish(built: tuple[Path, ...], out_dir: Path) -> list[Path]:
     """
-    Put the built files into ``out_dir`` as a pair.
+    Put the built files into ``out_dir``.
 
-    Both are first copied under hidden names in ``out_dir``, so a failed copy leaves the
-    existing files alone. ``os.replace`` then swaps each one in; the hidden names are removed
-    on any failure.
+    Both are first copied under dot-prefixed staging names in ``out_dir``, so a failed copy
+    leaves the existing files alone. ``os.replace`` then swaps each one in. Each swap is
+    atomic, the pair is not: if the second swap fails (for example a file locked by a player
+    on Windows), the first file is already new. The staging names are removed on any failure.
     """
     staged = [out_dir / f".{path.name}.tmp" for path in built]
     try:
