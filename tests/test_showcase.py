@@ -89,22 +89,12 @@ def test_hero_frames_follow_the_script_at_the_application_frame_rate():
 
 def drive_script(rig, script):
     """Run the script through a real manager and return the screen index at each frame."""
-    button = hero.SimulatedButton()
-    manager = hero.build_manager(rig, button)
-    fps = rig.config.app.FPS
-    indexes = []
-    for step in script:
-        button.down = step.held
-        for _ in range(round(step.seconds * fps)):
-            rig.clock.advance(1 / fps)
-            manager.update(1 / fps)
-            assert manager.device_on
-            indexes.append(manager.current_index)
-    return indexes
+    return [manager.current_index for manager in hero.step_script(rig, script)]
 
 
 def test_hero_script_visits_every_screen_and_returns_to_system():
-    indexes = drive_script(build_rig(), hero.HERO_SCRIPT)
+    rig = build_rig()
+    indexes = drive_script(rig, hero.make_script(rig.config.app))
 
     visited = [
         index for position, index in enumerate(indexes) if position == 0 or index != indexes[position - 1]
@@ -113,7 +103,7 @@ def test_hero_script_visits_every_screen_and_returns_to_system():
 
 
 def test_hero_frames_are_identical_across_independent_rigs():
-    script = (Step(0.5), hero.SHORT_PRESS, Step(0.5))
+    script = (Step(0.5), hero.short_press(build_rig().config.app), Step(0.5))
 
     def digest():
         sha = hashlib.sha256()
@@ -138,8 +128,16 @@ def test_hero_frames_refuse_a_hold_that_would_complete_the_long_press():
 def test_hero_long_press_ring_stays_below_the_threshold_and_the_tap_above_the_debounce():
     app = build_rig().config.app
 
-    assert max(step.seconds for step in hero.HERO_SCRIPT if step.held) < app.LONG_PRESS_THRESHOLD
-    assert hero.SHORT_PRESS.seconds > 2 * app.DEBOUNCE_SECONDS
+    assert max(step.seconds for step in hero.make_script(app) if step.held) < app.LONG_PRESS_THRESHOLD
+    assert hero.short_press(app).seconds > 2 * app.DEBOUNCE_SECONDS
+
+
+def test_hero_frames_refuse_a_device_that_turns_off(monkeypatch):
+    rig = build_rig()
+    monkeypatch.setattr(hero.ScreenManager, "update", lambda self, dt: setattr(self, "device_on", False))
+
+    with pytest.raises(ShowcaseError, match="turned off"):
+        next(hero_frames(rig, LcdFrame(), (Step(0.5),)))
 
 
 def test_find_ffmpeg_fails_when_it_is_absent(monkeypatch):
@@ -158,6 +156,50 @@ def test_run_ffmpeg_maps_a_failing_process_to_a_showcase_error(monkeypatch):
 
     with pytest.raises(ShowcaseError, match="bad input"):
         hero.run_ffmpeg("ffmpeg", "-i", "nothing")
+
+
+def test_run_ffmpeg_maps_a_missing_binary_to_a_showcase_error(monkeypatch):
+    def missing(command, **kwargs):
+        raise FileNotFoundError("no such file: ffmpeg")
+
+    monkeypatch.setattr(hero.subprocess, "run", missing)
+
+    with pytest.raises(ShowcaseError, match="ffmpeg failed: no such file"):
+        hero.run_ffmpeg("ffmpeg", "-i", "nothing")
+
+
+def test_a_failing_mp4_encode_leaves_the_output_directory_untouched(tmp_path, monkeypatch):
+    monkeypatch.setattr(hero, "hero_frames", lambda rig, frame: iter(()))
+    monkeypatch.setattr(hero, "encode_gif", lambda ffmpeg, frames, fps, target: target.write_bytes(b"gif"))
+
+    def fail(ffmpeg, frames, fps, target):
+        raise ShowcaseError("ffmpeg failed: boom")
+
+    monkeypatch.setattr(hero, "encode_mp4", fail)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "hero.gif").write_bytes(b"old")
+
+    with pytest.raises(ShowcaseError, match="boom"):
+        hero.capture_hero(build_rig(), out_dir, "ffmpeg")
+
+    assert [path.name for path in out_dir.iterdir()] == ["hero.gif"]
+    assert (out_dir / "hero.gif").read_bytes() == b"old"
+
+
+def test_the_staging_names_are_removed_when_the_swap_fails(tmp_path, monkeypatch):
+    fake_encoder(monkeypatch, 10)
+
+    def fail(source, target):
+        raise OSError("locked")
+
+    monkeypatch.setattr(hero.os, "replace", fail)
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(OSError, match="locked"):
+        hero.capture_hero(build_rig(), out_dir, "ffmpeg")
+
+    assert list(out_dir.iterdir()) == []
 
 
 def fake_encoder(monkeypatch, size):
@@ -204,8 +246,17 @@ def test_guard_rejects_a_public_address_outside_the_documentation_ranges(monkeyp
     )
     monkeypatch.setattr(DemoMetricsProvider, "snapshot", lambda self: real)
 
-    with pytest.raises(ShowcaseError, match="public IP 8.8.8.8"):
+    with pytest.raises(ShowcaseError, match="public IP is outside") as caught:
         build_rig()
+
+    assert "8.8.8.8" not in str(caught.value)
+
+
+def test_guard_rejects_a_missing_screen():
+    rig = build_rig()
+
+    with pytest.raises(ShowcaseError, match="expected 4 screens"):
+        assert_demo(rig.config, rig.providers, rig.screens[:3])
 
 
 def test_guard_rejects_a_demo_subclass():
@@ -246,7 +297,7 @@ def test_run_keeps_going_after_an_unexpected_error(tmp_path, monkeypatch, capsys
 
     assert capture.run(tmp_path, ["system", "docker"]) == 1
     output = capsys.readouterr().out
-    assert "FAIL system: boom" in output
+    assert "FAIL system: RuntimeError: boom" in output
     assert "OK   docker" in output
 
 
