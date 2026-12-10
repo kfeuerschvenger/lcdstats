@@ -86,10 +86,10 @@ class RealWeatherProvider:
         self,
         api: APIConfig,
         *,
-        get: Callable[..., requests.Response] = requests.get,
+        get: Callable[..., requests.Response] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Create the provider. Nothing runs until ``start()``."""
+        """Create the provider. Nothing runs until ``start()``. ``get`` defaults to ``requests.get``."""
         self._api = api
         self._get = get
         self._clock = clock
@@ -101,9 +101,9 @@ class RealWeatherProvider:
         """Start the background thread."""
         self._poller.start()
 
-    def stop(self) -> None:
-        """Stop the background thread."""
-        self._poller.stop()
+    def stop(self, timeout: float = 2.0) -> None:
+        """Stop the background thread, waiting at most ``timeout`` seconds."""
+        self._poller.stop(timeout)
 
     def current(self) -> WeatherState:
         """Return the latest state."""
@@ -134,7 +134,9 @@ class RealWeatherProvider:
         return delay
 
     def _fetch(self) -> WeatherData:
-        response = self._get(
+        # Looked up on every call so a patched ``requests.get`` is honoured
+        get = self._get or requests.get
+        response = get(
             self._api.WEATHER_API_URL,
             params={"key": self._api.WEATHER_API_KEY, "q": self._api.WEATHER_LOCATION},
             headers={"User-Agent": USER_AGENT},

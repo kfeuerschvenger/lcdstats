@@ -103,6 +103,39 @@ class TestProvider:
         provider.refresh()
         assert len(api.inspect_calls) == 2
 
+    def test_a_restarted_container_shows_its_new_uptime_inside_the_cache_window(self):
+        raw = [{"Id": "a" * 64, "Names": ["/postgres"], "State": "running", "Status": "Up 3 hours"}]
+        api = FakeApi(raw, "2026-01-10T09:00:00Z")
+        provider, _, _ = make(api=api)
+        provider.refresh()
+        assert provider.list().containers[0].uptime == "3h 0m"
+
+        api.started_at = "2026-01-10T11:59:58Z"
+        api.containers_data = [{**raw[0], "Status": "Up 2 seconds"}]
+        provider.refresh()  # same fake clock, so the TTL has not expired
+        assert provider.list().containers[0].uptime == "0m"
+        assert len(api.inspect_calls) == 2
+
+    def test_the_docker_client_is_created_with_a_timeout(self, monkeypatch):
+        import sys
+        import types
+
+        seen = {}
+
+        class Client:
+            def ping(self):
+                pass
+
+        def from_env(**kwargs):
+            seen.update(kwargs)
+            return Client()
+
+        monkeypatch.setitem(sys.modules, "docker", types.SimpleNamespace(from_env=from_env))
+        from providers.containers import connect_docker
+
+        connect_docker()
+        assert seen["timeout"] > 0
+
     def test_connection_failure_sets_an_error_and_retries(self):
         def failing():
             raise ConnectionError("no daemon at unix:///var/run/docker.sock")

@@ -105,6 +105,15 @@ class TestRealProvider:
         provider.poll_once()
         assert provider.snapshot().cpu == pytest.approx(2 / 3)
 
+    def test_an_idle_sample_keeps_the_previous_cpu_value(self, tmp_path, monkeypatch):
+        provider, proc = make_provider(tmp_path, monkeypatch)
+        provider.poll_once()
+        (proc / "stat").write_text(STAT_B)
+        provider.poll_once()
+        assert provider.snapshot().cpu == pytest.approx(2 / 3)
+        provider.poll_once()  # same jiffies as the last sample: no time elapsed
+        assert provider.snapshot().cpu == pytest.approx(2 / 3)
+
     def test_missing_files_give_none_not_errors(self, tmp_path, monkeypatch):
         provider, _ = make_provider(tmp_path, monkeypatch, temp=None)
         provider.poll_once()
@@ -169,20 +178,54 @@ class TestPublicIp:
         seen = {}
 
         class Response:
-            text = "198.51.100.9"
+            closed = False
+
+            def __init__(self, body=b"198.51.100.9"):
+                self.body = body
 
             def raise_for_status(self):
                 pass
 
-        def fake_get(url, timeout, headers):
-            seen.update(url=url, timeout=timeout)
-            return Response()
+            def iter_content(self, chunk_size):
+                for start in range(0, len(self.body), chunk_size):
+                    yield self.body[start : start + chunk_size]
+
+            def close(self):
+                self.closed = True
+
+        response = Response()
+
+        def fake_get(url, timeout, headers, stream):
+            seen.update(url=url, timeout=timeout, stream=stream)
+            return response
 
         assert fetch_public_ip("https://example.invalid/ip", 5.0, get=fake_get) == "198.51.100.9"
-        assert seen == {"url": "https://example.invalid/ip", "timeout": 5.0}
+        assert seen == {"url": "https://example.invalid/ip", "timeout": 5.0, "stream": True}
+        assert response.closed
+
+    def test_fetch_rejects_an_oversized_body_without_reading_it_all(self):
+        read = []
+
+        class Endless:
+            def raise_for_status(self):
+                pass
+
+            def iter_content(self, chunk_size):
+                while True:
+                    read.append(chunk_size)
+                    yield b"1" * chunk_size
+
+            def close(self):
+                pass
+
+        def fake_get(url, timeout, headers, stream):
+            return Endless()
+
+        assert fetch_public_ip("https://example.invalid/ip", 5.0, get=fake_get) is None
+        assert len(read) <= 2
 
     def test_fetch_never_raises(self):
-        def failing_get(url, timeout, headers):
+        def failing_get(url, timeout, headers, stream):
             raise requests.ConnectionError("offline")
 
         assert fetch_public_ip("https://example.invalid/ip", 5.0, get=failing_get) is None

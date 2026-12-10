@@ -17,6 +17,7 @@ logger = get_logger("Docker")
 RETRY_SECONDS = 15.0
 SDK_MISSING_RETRY_SECONDS = 3600.0
 STARTED_AT_TTL_SECONDS = 60.0
+DOCKER_TIMEOUT_SECONDS = 5
 
 STATUS_MAP = {
     "running": "running",
@@ -48,7 +49,8 @@ def connect_docker() -> Any:
     """Create a Docker client and check the daemon answers. Raises on failure."""
     import docker
 
-    client = docker.from_env()
+    # Without a timeout a daemon that accepts and never answers would stall the poller forever
+    client = docker.from_env(timeout=DOCKER_TIMEOUT_SECONDS)
     client.ping()
     return client
 
@@ -75,7 +77,7 @@ class RealContainerProvider:
         self._clock = clock
         self._now = now
         self._client: Any = None
-        self._started_at_cache: dict[str, tuple[str, float]] = {}
+        self._started_at_cache: dict[str, tuple[str, float, tuple[str, str]]] = {}
         self._lock = threading.Lock()
         self._state = ContainerState()
         self._poller = Poller("docker", self.refresh)
@@ -84,9 +86,9 @@ class RealContainerProvider:
         """Start the background thread."""
         self._poller.start()
 
-    def stop(self) -> None:
-        """Stop the thread and release the client."""
-        self._poller.stop()
+    def stop(self, timeout: float = 2.0) -> None:
+        """Stop the thread, waiting at most ``timeout`` seconds, and release the client."""
+        self._poller.stop(timeout)
         self._drop_client()
 
     def list(self) -> ContainerState:
@@ -135,7 +137,10 @@ class RealContainerProvider:
             name = str(names[0]).lstrip("/")
             uptime = "-"
             if status == "running":
-                started = self._started_at(container_id, now)
+                # A restart changes the status text ("Up 3 hours" becomes "Up 2 seconds"), which
+                # invalidates the cached start time even inside the TTL
+                marker = (str(raw.get("State", "")), str(raw.get("Status", "")))
+                started = self._started_at(container_id, now, marker)
                 parsed = parse_started_at(started)
                 if parsed is not None:
                     uptime = format_container_uptime(self._now() - parsed)
@@ -145,13 +150,13 @@ class RealContainerProvider:
         logger.debug(f"Fetched {len(result)} containers")
         return tuple(result)
 
-    def _started_at(self, container_id: str, now: float) -> str:
+    def _started_at(self, container_id: str, now: float, marker: tuple[str, str]) -> str:
         cached = self._started_at_cache.get(container_id)
-        if cached and now - cached[1] < STARTED_AT_TTL_SECONDS:
+        if cached and cached[2] == marker and now - cached[1] < STARTED_AT_TTL_SECONDS:
             return cached[0]
         inspected = self._client.api.inspect_container(container_id)
         started = str(inspected.get("State", {}).get("StartedAt", ""))
-        self._started_at_cache[container_id] = (started, now)
+        self._started_at_cache[container_id] = (started, now, marker)
         return started
 
     def _drop_client(self) -> None:

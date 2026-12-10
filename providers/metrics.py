@@ -101,17 +101,34 @@ def parse_public_ip(text: str) -> str | None:
 
 
 def fetch_public_ip(
-    url: str, timeout: float, get: Callable[..., requests.Response] = requests.get
+    url: str, timeout: float, get: Callable[..., requests.Response] | None = None
 ) -> str | None:
-    """Ask a plain-text IP echo service for the public address. Never raises."""
+    """
+    Ask a plain-text IP echo service for the public address. Never raises.
+
+    The body is streamed and at most ``MAX_PUBLIC_IP_RESPONSE`` bytes are read, so a hostile or
+    broken service cannot make the provider download something large. ``get`` defaults to
+    ``requests.get``, looked up on every call.
+    """
+    get = get or requests.get
     try:
         response = get(
             url,
             timeout=timeout,
             headers={"User-Agent": PUBLIC_IP_USER_AGENT, "Accept": "text/plain"},
+            stream=True,
         )
-        response.raise_for_status()
-        return parse_public_ip(response.text)
+        try:
+            response.raise_for_status()
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=MAX_PUBLIC_IP_RESPONSE + 1):
+                body.extend(chunk)
+                if len(body) > MAX_PUBLIC_IP_RESPONSE:
+                    logger.debug("Public IP response is too large")
+                    return None
+        finally:
+            response.close()
+        return parse_public_ip(body.decode("utf-8", errors="replace"))
     except requests.RequestException as error:
         logger.debug(f"Public IP lookup failed: {type(error).__name__}")
         return None
@@ -187,11 +204,11 @@ class RealMetricsProvider:
         if self._public_ip_poller:
             self._public_ip_poller.start()
 
-    def stop(self) -> None:
-        """Stop the background threads."""
-        self._metrics_poller.stop()
+    def stop(self, timeout: float = 2.0) -> None:
+        """Stop the background threads, waiting at most ``timeout`` seconds for each."""
+        self._metrics_poller.stop(timeout)
         if self._public_ip_poller:
-            self._public_ip_poller.stop()
+            self._public_ip_poller.stop(timeout)
 
     def snapshot(self) -> MetricsSnapshot:
         """Return the latest snapshot."""
@@ -213,7 +230,10 @@ class RealMetricsProvider:
         current = parse_cpu_times(stat) if stat else None
         if current is not None:
             if self._previous_cpu is not None:
-                changes["cpu"] = cpu_fraction(self._previous_cpu, current)
+                fraction = cpu_fraction(self._previous_cpu, current)
+                # No jiffies elapsed between two samples: keep the value on screen
+                if fraction is not None:
+                    changes["cpu"] = fraction
             self._previous_cpu = current
         else:
             changes["cpu"] = None
