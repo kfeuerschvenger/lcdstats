@@ -28,7 +28,7 @@ void NetworkManager::setupWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);  // Enable auto-reconnect
   
-#ifdef STATIC_IP_ENABLED
+#if STATIC_IP_ENABLED
   IPAddress staticIP(STATIC_IP_0, STATIC_IP_1, STATIC_IP_2, STATIC_IP_3);
   IPAddress gateway(GATEWAY_IP_0, GATEWAY_IP_1, GATEWAY_IP_2, GATEWAY_IP_3);
   IPAddress subnet(SUBNET_0, SUBNET_1, SUBNET_2, SUBNET_3);
