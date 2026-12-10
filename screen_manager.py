@@ -42,8 +42,8 @@ class ScreenManager:
 
         self.progress_indicator = ProgressIndicator(visual)
 
-        logger.info(f"Screen manager initialized with {len(screens)} screens")
-        logger.info(f"Starting on screen {self.current_index + 1}")
+        logger.info("Screen manager initialized with %s screens", len(screens))
+        logger.info("Starting on screen %s", self.current_index + 1)
 
     def request_next_screen(self) -> None:
         """Ask for the next screen from any thread. It takes effect on the next update."""
@@ -87,16 +87,17 @@ class ScreenManager:
 
     def cache_key(self) -> Hashable | None:
         """
-        What the next frame depends on, or None when it must be drawn every time.
+        What the next frame depends on, or None when it must be drawn every time (never reused).
+
+        The key ``("off", None)`` stands for the blank screen while the device is off: it never
+        changes, so the black frame is composed once.
 
         A press in progress may be showing the progress ring, and an animated screen has no key,
         so neither is ever reused.
         """
         if not self.device_on:
-            return ("off",)
-        if self.current_press_duration > 0:
-            return None
-        screen_key = self.current_screen.cache_key()
+            return ("off", None)
+        screen_key = None if self.current_press_duration > 0 else self.current_screen.cache_key()
         if screen_key is None:
             return None
         return (self.current_index, screen_key)
@@ -124,4 +125,4 @@ class ScreenManager:
 
         old_index = self.current_index
         self.current_index = (self.current_index + 1) % len(self.screens)
-        logger.info(f"Screen switched: {old_index + 1} -> {self.current_index + 1}")
+        logger.info("Screen switched: %s -> %s", old_index + 1, self.current_index + 1)

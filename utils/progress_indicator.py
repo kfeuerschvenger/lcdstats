@@ -55,7 +55,7 @@ class ProgressIndicator:
         draw.ellipse((x - r, y - r, x + r, y + r), fill=self.bg_color)
 
     @staticmethod
-    def _interpolate_color(start: tuple, end: tuple, t: float) -> tuple:
+    def _interpolate_color(start: tuple[int, ...], end: tuple[int, ...], t: float) -> tuple[int, ...]:
         """Linear interpolation between two RGB colors."""
         return tuple(int(s + (e - s) * t) for s, e in zip(start, end, strict=True))
 

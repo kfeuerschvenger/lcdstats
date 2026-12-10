@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import FrameType
 
 from bootstrap import Providers, build_providers, build_screens
 from config.config import DISPLAY_MODES, Config, is_raspberry_pi, load_config
@@ -39,7 +40,7 @@ _heartbeat_warned = False
 shutdown = threading.Event()
 
 
-def signal_handler(sig, frame) -> None:
+def signal_handler(sig: int, frame: FrameType | None) -> None:
     """Handle interrupt signals."""
     logger.info("Interrupt signal received")
     shutdown.set()
@@ -67,12 +68,12 @@ def setup_device(
 ) -> Device:
     """Set up the display device for ``display_type``."""
     hardware = config.hardware
-    logger.info(f"Setting up {display_type} display")
+    logger.info("Setting up %s display", display_type)
 
     if display_type == "raspberry":
         from devices.ILI9163 import ILI9163
 
-        logger.info(f"Initializing ILI9163 display ({hardware.SCREEN_WIDTH}x{hardware.SCREEN_HEIGHT})")
+        logger.info("Initializing ILI9163 display (%sx%s)", hardware.SCREEN_WIDTH, hardware.SCREEN_HEIGHT)
         return ILI9163(
             spi_bus=hardware.SPI_BUS,
             spi_device=hardware.SPI_DEVICE,
@@ -109,7 +110,7 @@ def setup_device(
                 "ESP32 host address required for ESP32 display mode (--esp32-host or ESP32_HOST)"
             )
 
-        logger.info(f"Initializing ESP32 WiFi display at {esp32_host}")
+        logger.info("Initializing ESP32 WiFi display at %s", esp32_host)
         device = ESP32WiFiDisplay(
             esp32_host,
             port=config.display.ESP32_PORT,
@@ -120,10 +121,12 @@ def setup_device(
         )
 
         def on_request_next(last_screen: str) -> None:
-            logger.debug(f"ESP32 requested next screen (was: {last_screen})")
+            """Advance to the next screen when the ESP32 asks for it."""
+            logger.debug("ESP32 requested next screen (was: %s)", last_screen)
             screen_manager.request_next_screen()
 
         def on_request_stop() -> None:
+            """Note that the ESP32 asked to stop receiving frames."""
             logger.debug("ESP32 requested stop sending")
 
         device.on_request_next_screen = on_request_next
@@ -141,7 +144,15 @@ def touch_heartbeat(path: Path) -> None:
     except OSError as error:
         if not _heartbeat_warned:
             _heartbeat_warned = True
-            logger.warning(f"Cannot write the heartbeat file {path}: {error}")
+            logger.warning("Cannot write the heartbeat file %s: %s", path, error)
+
+
+def _beat_heartbeat(path: Path | None, now: float, last_beat: float) -> float:
+    """Touch the heartbeat file when it is due and return the time of the latest beat."""
+    if path is not None and now - last_beat >= HEARTBEAT_INTERVAL:
+        touch_heartbeat(path)
+        return now
+    return last_beat
 
 
 def main_loop(
@@ -162,50 +173,43 @@ def main_loop(
     last_sent = float("-inf")
     last_heartbeat = float("-inf")
 
-    logger.info(f"Starting main loop (target FPS: {config.app.FPS})")
+    logger.info("Starting main loop (target FPS: %s)", config.app.FPS)
 
-    try:
-        while not shutdown.is_set():
-            if isinstance(device, ClosableDevice) and device.is_closed():
-                logger.info("Display window closed")
-                break
+    # An exception propagates to the caller, which logs it once with its traceback.
+    while not shutdown.is_set():
+        if isinstance(device, ClosableDevice) and device.is_closed():
+            logger.info("Display window closed")
+            break
 
-            elapsed = time.monotonic() - last_frame_time
-            if elapsed < frame_duration:
-                time.sleep(frame_duration - elapsed)
+        elapsed = time.monotonic() - last_frame_time
+        if elapsed < frame_duration:
+            time.sleep(frame_duration - elapsed)
 
-            current_time = time.monotonic()
-            delta_time = current_time - last_frame_time
-            last_frame_time = current_time
+        current_time = time.monotonic()
+        delta_time = current_time - last_frame_time
+        last_frame_time = current_time
 
-            screen_manager.update(delta_time)
-            frame, changed = frame_cache.compose(screen_manager, size)
+        screen_manager.update(delta_time)
+        frame, changed = frame_cache.compose(screen_manager, size)
 
-            if isinstance(device, ScreenTrackingDevice):
-                device.set_screen_id(f"screen{screen_manager.current_index + 1}")
+        if isinstance(device, ScreenTrackingDevice):
+            device.set_screen_id(f"screen{screen_manager.current_index + 1}")
 
-            # An unchanged frame is still handed over now and then: the ESP32 firmware drops the
-            # link after 30 s of silence, and a reconnected client has nothing on screen yet.
-            if changed or current_time - last_sent >= RESEND_INTERVAL:
-                device.display(frame)
-                last_sent = current_time
-            if display_type == "window":
-                device.update()
+        # An unchanged frame is still handed over now and then: the ESP32 firmware drops the
+        # link after 30 s of silence, and a reconnected client has nothing on screen yet.
+        if changed or current_time - last_sent >= RESEND_INTERVAL:
+            device.display(frame)
+            last_sent = current_time
+        if display_type == "window":
+            device.update()
 
-            if heartbeat_path is not None and current_time - last_heartbeat >= HEARTBEAT_INTERVAL:
-                touch_heartbeat(heartbeat_path)
-                last_heartbeat = current_time
+        last_heartbeat = _beat_heartbeat(heartbeat_path, current_time, last_heartbeat)
 
-            frame_count += 1
-            if current_time - fps_timer >= 5.0:
-                logger.debug(f"Actual FPS: {frame_count / (current_time - fps_timer):.1f}")
-                frame_count = 0
-                fps_timer = current_time
-
-    except Exception as error:
-        # The caller logs the traceback once, with the fatal error
-        logger.error(f"Error in main loop: {error}")
-        raise
+        frame_count += 1
+        if current_time - fps_timer >= 5.0:
+            logger.debug("Actual FPS: %.1f", frame_count / (current_time - fps_timer))
+            frame_count = 0
+            fps_timer = current_time
 
 
 def parse_args(argv: Sequence[str] | None, config: Config) -> argparse.Namespace:
@@ -251,11 +255,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     logger.info("=" * 50)
     logger.info("LCD Stats Display Starting")
     logger.info("=" * 50)
-    logger.info(f"Display mode: {display_type}")
-    logger.info(f"Data: {'simulated (demo)' if config.runtime.DEMO else 'real'}")
-    logger.info(f"Python version: {platform.python_version()}")
+    logger.info("Display mode: %s", display_type)
+    logger.info("Data: %s", "simulated (demo)" if config.runtime.DEMO else "real")
+    logger.info("Python version: %s", platform.python_version())
     if args.esp32_host:
-        logger.info(f"ESP32 host: {args.esp32_host}")
+        logger.info("ESP32 host: %s", args.esp32_host)
     for note in config.warnings():
         logger.warning(note)
 
@@ -283,7 +287,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     except KeyboardInterrupt:
         logger.info("Keyboard interrupt received, shutting down...")
     except Exception as error:
-        logger.critical(f"Fatal error: {error}", exc_info=True)
+        logger.critical("Fatal error: %s", error, exc_info=True)
         exit_code = 1
     finally:
         _shutdown(device, input_handler, providers)

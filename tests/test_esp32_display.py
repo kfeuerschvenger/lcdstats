@@ -6,6 +6,7 @@ import logging
 import socket
 import threading
 import time
+import types
 
 import pytest
 from PIL import Image
@@ -495,3 +496,137 @@ def test_finished_receiver_threads_are_pruned(make_display):
         assert wait_until(lambda expected=expected: len(harness.firmwares) == expected and display.connected)
     # supervisor, sender, the live receiver and at most one that is still winding down
     assert len(display._threads) <= 4
+
+
+@pytest.fixture
+def clock_offset(monkeypatch):
+    """Move the clock of the display module forward without waiting, leaving the global time module alone."""
+    offset = [0.0]
+    real = time.monotonic
+    monkeypatch.setattr(esp32, "time", types.SimpleNamespace(monotonic=lambda: real() + offset[0]))
+    return offset
+
+
+def messages(caplog):
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_a_send_failure_after_the_verbose_window_still_logs_its_cause(make_display, clock_offset, caplog):
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    display._restart_log_window()
+    display._log_attempt("first attempt")
+    clock_offset[0] += esp32.VERBOSE_LOG_DURATION + 1
+    conn = display._conn
+    conn.sock.close()
+    with caplog.at_level(logging.DEBUG):
+        assert display._send_frame(conn, b"\x00" * 8, "screen") is False
+    assert any(m.startswith("Connection lost during send:") for m in messages(caplog))
+
+
+def test_the_quiet_line_carries_the_last_real_message(make_display, clock_offset, caplog):
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    display._restart_log_window()
+    display._log_attempt("first attempt")
+    clock_offset[0] += esp32.VERBOSE_LOG_DURATION + 1
+    with caplog.at_level(logging.DEBUG):
+        display._log_attempt("suppressed")
+        clock_offset[0] += esp32.QUIET_LOG_INTERVAL
+        display._log_attempt("Connection failed: refused", logging.WARNING)
+    assert "suppressed" not in messages(caplog)
+    quiet = [r for r in caplog.records if r.getMessage().startswith("Still attempting")]
+    assert [r.getMessage() for r in quiet] == [
+        "Still attempting to reach the ESP32 (last: Connection failed: refused)"
+    ]
+    assert quiet[0].levelno == logging.WARNING
+
+
+def test_a_new_outage_gets_a_fresh_verbose_window(make_display, clock_offset, caplog):
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    display._restart_log_window()
+    display._log_attempt("outage one")
+    clock_offset[0] += esp32.VERBOSE_LOG_DURATION + 1
+    with caplog.at_level(logging.DEBUG):
+        display._log_attempt("outage one, quiet")
+        # A connection that stayed up long enough ends the outage
+        clock_offset[0] += esp32.STABLE_CONNECTION_SECONDS
+        harness.firmwares[0].hang_up()
+        assert wait_until(lambda: len(harness.firmwares) == 2 and display.connected, timeout=5.0)
+        display._log_attempt("outage two")
+    assert "outage one, quiet" not in messages(caplog)
+    assert "outage two" in messages(caplog)
+
+
+def test_a_flapping_firmware_does_not_restart_the_verbose_window(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "MIN_RECONNECT_DELAY", 0.05)
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    with display._log_lock:
+        started = display._window_start
+    assert started is not None
+    for expected in (2, 3):
+        harness.firmwares[-1].hang_up()
+        assert wait_until(lambda expected=expected: len(harness.firmwares) == expected and display.connected)
+    with display._log_lock:
+        assert display._window_start == started
+
+
+def test_a_normal_close_does_not_report_stopped_reconnection(make_display, monkeypatch, caplog):
+    def close_during_start(self, conn, buffer):
+        self._closed.set()
+        self._connection_lost(conn)
+        return False
+
+    monkeypatch.setattr(ESP32WiFiDisplay, "_start_receiver", close_during_start)
+    with caplog.at_level(logging.DEBUG):
+        display = make_display(Harness(), reconnect_indefinitely=False)
+        display._supervisor.join(timeout=3.0)
+    assert not display._supervisor.is_alive()
+    assert "Stopped reconnection attempts" not in messages(caplog)
+
+
+def test_a_send_attempt_failure_is_reported_as_an_attempt(make_display, monkeypatch, caplog):
+    monkeypatch.setattr(esp32, "RETRY_DELAY", 0.0)
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    monkeypatch.setattr(display, "_send_frame", lambda *args: False)
+    with caplog.at_level(logging.DEBUG):
+        assert display._retry_loop(display._conn, b"", "screen") is None
+    assert f"Display send attempt {esp32.MAX_RETRIES}/{esp32.MAX_RETRIES} failed" in messages(caplog)
+
+
+def test_a_receiver_started_after_close_began_is_never_left_running(make_display, monkeypatch):
+    original = ESP32WiFiDisplay._register
+
+    def register_then_close(self, sock, handshake):
+        conn = original(self, sock, handshake)
+        self._closed.set()
+        return conn
+
+    monkeypatch.setattr(ESP32WiFiDisplay, "_register", register_then_close)
+    display = make_display(Harness())
+    display._supervisor.join(timeout=3.0)
+    assert not display._supervisor.is_alive()
+    assert not [t for t in display._threads if t.name.startswith("esp32-receiver")]
+    assert display._conn is None
+
+
+def test_the_retry_delay_is_skipped_after_the_last_attempt(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "RETRY_DELAY", 0.123)
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    waits = []
+
+    class RecordingEvent(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    display._closed = RecordingEvent()
+    monkeypatch.setattr(display, "_send_frame", lambda *args: False)
+    assert display._retry_loop(display._conn, b"", "screen") is None
+    assert waits.count(0.123) == esp32.MAX_RETRIES - 1

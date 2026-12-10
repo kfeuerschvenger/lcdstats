@@ -18,6 +18,7 @@ from providers.models import (
 from rendering import compose_frame
 from views.fourth_screen import FourthScreen
 from views.main_screen import MainScreen
+from views.screen import Screen
 from views.secondary_screen import SecondaryScreen
 from views.third_screen import ThirdScreen
 
@@ -238,8 +239,10 @@ class TestFourthScreen:
 
     def test_a_placeholder_has_a_constant_cache_key(self, context, tmp_path):
         screen = FourthScreen(context, gif_path=str(tmp_path / "absent.gif"))
-        assert screen.cache_key() is not None
-        assert screen.cache_key() == screen.cache_key()
+        first = screen.cache_key()
+        second = screen.cache_key()
+        assert first is not None
+        assert first == second
 
     def test_a_single_frame_gif_has_a_constant_cache_key(self, context, tmp_path):
         path = tmp_path / "still.gif"
@@ -264,3 +267,20 @@ class TestFourthScreen:
 def test_default_gif_path_comes_from_the_configuration(context):
     screen = FourthScreen(context)
     assert str(screen.gif_path) == context.config.visual.GIF_DEFAULT_PATH
+
+
+class TestBaseCacheKey:
+    def test_a_screen_is_never_reused_by_default(self, context):
+        assert Screen(context).cache_key() is None
+
+    def test_a_static_screen_has_a_constant_key(self, context):
+        class Still(Screen):
+            STATIC = True
+
+        class Other(Screen):
+            STATIC = True
+
+        screen = Still(context)
+        first = screen.cache_key()
+        assert first == screen.cache_key()
+        assert first != Other(context).cache_key()

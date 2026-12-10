@@ -9,7 +9,8 @@ from logger import get_logger
 logger = get_logger("Poller")
 
 ERROR_DELAY = 5.0
-MIN_DELAY = 0.01  # a zero or negative delay would spin the thread
+# A zero or negative delay would spin the thread
+MIN_DELAY = 0.01
 MAX_DELAY = 86400.0
 
 
@@ -47,10 +48,10 @@ class Poller:
             try:
                 delay = float(self._step())
                 if not math.isfinite(delay):
-                    logger.warning(f"{self._name} step returned a non-finite delay, using {ERROR_DELAY}s")
+                    logger.warning("%s step returned a non-finite delay, using %ss", self._name, ERROR_DELAY)
                     delay = ERROR_DELAY
                 delay = min(max(delay, MIN_DELAY), MAX_DELAY)
                 self._stop.wait(delay)
             except Exception:
-                logger.exception(f"{self._name} step failed")
+                logger.exception("%s step failed", self._name)
                 self._stop.wait(ERROR_DELAY)

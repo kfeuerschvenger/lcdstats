@@ -55,12 +55,13 @@ CMD_RAMWR = 0x2C
 CMD_INVOFF = 0x20
 CMD_DISPON = 0x29
 
-# MADCTL values for each rotation (including BGR bit)
+# MADCTL values for each rotation (including BGR bit):
+# 0 is BGR, 90 is MX | MV | BGR, 180 is MY | MX | BGR and 270 is MY | MV | BGR
 ROTATION_MADCTL = {
-    0: 0x08,  # BGR
-    90: 0xA8,  # MX | MV | BGR
-    180: 0xC8,  # MY | MX | BGR
-    270: 0x68,  # MY | MV | BGR
+    0: 0x08,
+    90: 0xA8,
+    180: 0xC8,
+    270: 0x68,
 }
 
 
@@ -83,7 +84,7 @@ class ILI9163(Device):
         height: int = DEFAULT_HEIGHT,
         rotation: int = 180,
         gpio_chip: str = DEFAULT_GPIO_CHIP,
-    ):
+    ) -> None:
         """
         Initialize the display and SPI connection.
 
@@ -107,9 +108,9 @@ class ILI9163(Device):
         self.dc = self.rst = self.cs = self.spi = None
         self._closed = False
 
-        logger.info(f"Initializing ILI9163 display: {width}x{height}, rotation={self.rotation}")
-        logger.debug(f"GPIO pins - DC:{dc_pin}, RST:{rst_pin}, CS:{cs_pin}")
-        logger.debug(f"SPI config - Bus:{spi_bus}, Device:{spi_device}, Speed:{SPI_SPEED_HZ}Hz")
+        logger.info("Initializing ILI9163 display: %sx%s, rotation=%s", width, height, self.rotation)
+        logger.debug("GPIO pins - DC:%s, RST:%s, CS:%s", dc_pin, rst_pin, cs_pin)
+        logger.debug("SPI config - Bus:%s, Device:%s, Speed:%sHz", spi_bus, spi_device, SPI_SPEED_HZ)
 
         self.front_buffer: np.ndarray = np.zeros((height, width), dtype=np.uint16)
         self.back_buffer: np.ndarray = np.zeros_like(self.front_buffer)
@@ -134,15 +135,15 @@ class ILI9163(Device):
             self._init_display()
             time.sleep(0.5)
             self._display_ready = True
-        except Exception as error:
-            logger.error(f"Failed to initialize the display: {error}")
+        except Exception:
+            # The caller logs the traceback, so only release the hardware here.
             self.close()
             raise
 
         logger.info("Display initialization complete")
         self.clear()
 
-    def _setup_spi(self, bus, device):
+    def _setup_spi(self, bus: int, device: int) -> None:
         """Initialize and configure the SPI interface."""
         self.spi = spidev.SpiDev()
         self.spi.open(bus, device)
@@ -150,9 +151,9 @@ class ILI9163(Device):
         self.spi.mode = SPI_MODE
         self.spi.bits_per_word = 8
         self.spi.lsbfirst = False
-        logger.debug(f"SPI initialized: bus={bus}, device={device}")
+        logger.debug("SPI initialized: bus=%s, device=%s", bus, device)
 
-    def _hardware_reset(self):
+    def _hardware_reset(self) -> None:
         """Perform a hardware reset sequence using the RST GPIO pin."""
         logger.debug("Performing hardware reset")
         self.rst.write(False)
@@ -160,7 +161,7 @@ class ILI9163(Device):
         self.rst.write(True)
         time.sleep(0.3)
 
-    def _write(self, data, is_command=True):
+    def _write(self, data: bytes | list[int], is_command: bool = True) -> None:
         """
         Send a command or data to the display over SPI.
 
@@ -178,7 +179,7 @@ class ILI9163(Device):
         finally:
             self.cs.write(True)
 
-    def _init_display(self):
+    def _init_display(self) -> None:
         """Send the initialization sequence to prepare the display."""
         self._hardware_reset()
         madctl = ROTATION_MADCTL[self.rotation]
@@ -186,8 +187,10 @@ class ILI9163(Device):
         init_sequence = [
             (CMD_SWRESET, None, 200),
             (CMD_SLPOUT, None, 150),
-            (CMD_PIXFMT, [0x05], 10),  # 16 bits per pixel
-            (CMD_MADCTL, [madctl], 10),  # Rotation + BGR
+            # 16 bits per pixel
+            (CMD_PIXFMT, [0x05], 10),
+            # Rotation + BGR
+            (CMD_MADCTL, [madctl], 10),
             (CMD_FRMCTR1, [0x01, 0x2C], 10),
             (CMD_INVCTR, [0x07], 10),
             (CMD_PWCTR1, [0x0A, 0x02], 10),
@@ -209,11 +212,11 @@ class ILI9163(Device):
             time.sleep(delay / 1000)
 
     @staticmethod
-    def _pack_coords(start, end):
+    def _pack_coords(start: int, end: int) -> list[int]:
         """Convert start and end coordinates into a 4-byte list for commands."""
         return [start >> 8, start & 0xFF, end >> 8, end & 0xFF]
 
-    def set_window(self, x0=0, y0=0, x1=None, y1=None):
+    def set_window(self, x0: int = 0, y0: int = 0, x1: int | None = None, y1: int | None = None) -> None:
         """Select the rectangle that the next pixel data fills."""
         x1 = x1 if x1 is not None else self.width - 1
         y1 = y1 if y1 is not None else self.height - 1
@@ -221,7 +224,7 @@ class ILI9163(Device):
         self._write([CMD_PASET] + self._pack_coords(y0, y1), True)
         self._write([CMD_RAMWR], True)
 
-    def clear(self, color=COLOR_BLACK):
+    def clear(self, color: int = COLOR_BLACK) -> None:
         """
         Fill the screen with a single color.
 
@@ -230,7 +233,7 @@ class ILI9163(Device):
         """
         self.back_buffer.fill(color)
         self.update()
-        logger.debug(f"Display cleared (color: 0x{color:04X})")
+        logger.debug("Display cleared (color: 0x%04X)", color)
 
     def update(self) -> None:
         """Swap the buffers and send the front buffer to the display."""
@@ -264,7 +267,7 @@ class ILI9163(Device):
             self._record_failure(now, error)
         else:
             if self._failures:
-                logger.info(f"Display recovered after {self._failures} failed frames")
+                logger.info("Display recovered after %s failed frames", self._failures)
                 self._failures = 0
                 self._retry_at = 0.0
 
@@ -280,7 +283,9 @@ class ILI9163(Device):
         self._suppressed += 1
         if now - self._last_error_log >= ERROR_LOG_INTERVAL:
             logger.error(
-                f"Failed to display image: {error} ({self._suppressed} failed frames since the last report)"
+                "Failed to display image: %s (%s failed frames since the last report)",
+                error,
+                self._suppressed,
             )
             self._last_error_log = now
             self._suppressed = 0
@@ -305,10 +310,10 @@ class ILI9163(Device):
             try:
                 resource.close()
             except Exception as error:
-                logger.debug(f"Error closing {name}: {error}")
+                logger.debug("Error closing %s: %s", name, error)
             setattr(self, name, None)
 
-    def __del__(self):
+    def __del__(self) -> None:
         """Release the hardware if the owner forgot to call close()."""
         with contextlib.suppress(Exception):
             self.close()
