@@ -149,6 +149,7 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 | `CONNECTION_TIMEOUT` | 30000 ms without data while connected |
 | `DISCONNECTED_TIMEOUT` | 180000 ms disconnected before going idle |
 | `EXPECTED_PAYLOAD_SIZE` | 128 x 128 x 2 = 32768 |
+| `DEBUG_FRAMES` | 0. Set it to 1 to log every frame header, every received frame and every successful response. Connection messages and error responses are always logged |
 
 `config.h` is committed with placeholders for the network name and the password, and with placeholder values for the static address, the gateway, the subnet and the DNS servers. The addresses come from the documentation range 192.0.2.0/24 (RFC 5737) and are not real. Edit it locally and never commit real credentials or your own addresses.
 

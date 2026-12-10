@@ -198,8 +198,10 @@ bool canChangeState() {
 }
 
 void onDisplayData(uint16_t* buffer, const char* screenId) {
+#if DEBUG_FRAMES
   Serial.print("Received display data for screen: ");
   Serial.println(screenId);
+#endif
 
   // Copy buffer to display
   uint16_t* displayBuffer = display.getBuffer();

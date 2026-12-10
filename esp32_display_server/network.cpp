@@ -299,7 +299,10 @@ void NetworkManager::sendResponse(const char* status, int code, const char* mess
   serializeJson(doc, output);
   client->println(output);
   client->flush();
-  Serial.println("Response: " + output);
+  // A successful response goes out for every frame; only errors are logged unless DEBUG_FRAMES is set
+  if (DEBUG_FRAMES || code != CODE_OK) {
+    Serial.println("Response: " + output);
+  }
 }
 
 void NetworkManager::sendCommand(const char* command, const char* extra) {
@@ -324,8 +327,10 @@ bool NetworkManager::readJsonHeader(DynamicJsonDocument& doc) {
   
   if (line.length() == 0) return false;
   
+#if DEBUG_FRAMES
   Serial.println("Received JSON: " + line);
-  
+#endif
+
   DeserializationError error = deserializeJson(doc, line);
   if (error) {
     Serial.print("JSON parse error: ");

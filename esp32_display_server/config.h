@@ -89,6 +89,14 @@
 #define DISCONNECTED_TIMEOUT 180000     // 3 minutes in disconnected = idle
 #define EXPECTED_PAYLOAD_SIZE (SCREEN_WIDTH * SCREEN_HEIGHT * 2)
 
+// Per-frame serial logging: the received header, the "Received display data" line and every
+// successful response. Leave it at 0 for normal use: at 115200 baud each frame would otherwise
+// block the loop for the time it takes to print about 290 bytes, which is up to 25 ms.
+// Connection-level messages and every error response are logged whatever this is set to.
+#ifndef DEBUG_FRAMES
+#define DEBUG_FRAMES 0
+#endif
+
 // Response codes
 #define CODE_OK 0
 #define CODE_BAD_FORMAT 1
