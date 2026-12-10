@@ -25,6 +25,7 @@ pi = [
 ]
 dev = [
     "pytest>=8",
+    "pytest-cov>=6",
     "ruff==0.17.6",
 ]
 
