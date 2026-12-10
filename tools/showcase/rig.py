@@ -75,7 +75,7 @@ def _check_provider_types(providers: Providers) -> None:
         ("containers", providers.containers, DemoContainerProvider),
     )
     for name, provider, demo_class in expected:
-        if not isinstance(provider, demo_class):
+        if type(provider) is not demo_class:
             raise ShowcaseError(f"{name} provider is {type(provider).__name__}, not {demo_class.__name__}")
 
 

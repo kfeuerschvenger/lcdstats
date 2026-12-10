@@ -16,10 +16,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from config.config import PROJECT_ROOT
+from logger import get_logger
 from tools.showcase.bezel import LcdFrame
 from tools.showcase.hero import capture_hero, find_ffmpeg
-from tools.showcase.rig import Rig, ShowcaseError, build_rig
+from tools.showcase.rig import Rig, ShowcaseError, assert_demo, build_rig
 from tools.showcase.stills import SCREEN_SLUGS, capture_still
+
+logger = get_logger("ShowcaseCapture")
 
 HERO_SLUG = "hero"
 ALL_SLUGS = (*SCREEN_SLUGS, HERO_SLUG)
@@ -40,6 +43,7 @@ def select_slugs(wanted: str | None) -> list[str]:
 def capture_stills(out_dir: Path, slugs: Sequence[str], rig: Rig | None = None) -> list[Path]:
     """Take the still shots named in ``slugs`` and return every file written."""
     rig = rig or build_rig()
+    assert_demo(rig.config, rig.providers, rig.screens)
     frame = LcdFrame()
     written: list[Path] = []
     for slug in slugs:
@@ -61,7 +65,10 @@ def run(out_dir: Path, slugs: Sequence[str]) -> int:
     for slug in slugs:
         try:
             files = take_shot(slug, out_dir)
-        except (ShowcaseError, OSError, ValueError) as error:
+        except Exception as error:
+            # Any failure in one shot, expected or not, must not stop the remaining shots: it is
+            # reported as FAIL and turns the exit code non-zero
+            logger.debug("shot %s failed", slug, exc_info=True)
             failures += 1
             print(f"FAIL {slug}: {error}")
         else:

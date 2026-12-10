@@ -16,11 +16,12 @@ from pathlib import Path
 
 from PIL import Image
 
+from config.config import AppConfig
 from input_handler import InputHandler
 from rendering import FrameCache
 from screen_manager import ScreenManager
 from tools.showcase.bezel import LcdFrame
-from tools.showcase.rig import Rig, ShowcaseError
+from tools.showcase.rig import Rig, ShowcaseError, assert_demo
 from tools.showcase.stills import upscale
 
 HERO_BACKGROUND = (22, 27, 35)
@@ -36,10 +37,14 @@ class Step:
     held: bool = False
 
 
+_APP = AppConfig()
+# How far below the long press threshold the final hold is released, so it never completes
+RING_MARGIN = 0.5
+
 # A short press registers on release. A press released before the long press threshold counts as
 # a short press too, so the ring that ends the script also carries the display back to screen one
-# and the animation loops without a jump.
-SHORT_PRESS = Step(0.2, held=True)
+# and the animation loops without a jump. The short press stays well above the debounce time.
+SHORT_PRESS = Step(max(0.2, 4 * _APP.DEBOUNCE_SECONDS), held=True)
 HERO_SCRIPT = (
     # System screen
     Step(1.8),
@@ -53,7 +58,7 @@ HERO_SCRIPT = (
     SHORT_PRESS,
     Step(2.0),
     # Long press: the ring fills and the button is released before it completes
-    Step(2.4, held=True),
+    Step(_APP.LONG_PRESS_THRESHOLD - RING_MARGIN, held=True),
     # Back on the system screen
     Step(0.4),
 )
@@ -79,6 +84,11 @@ def build_manager(rig: Rig, button: SimulatedButton) -> ScreenManager:
 
 def hero_frames(rig: Rig, frame: LcdFrame, script: tuple[Step, ...] = HERO_SCRIPT) -> Iterator[Image.Image]:
     """Yield one framed image per application frame, at the application frame rate."""
+    assert_demo(rig.config, rig.providers, rig.screens)
+    threshold = rig.config.app.LONG_PRESS_THRESHOLD
+    for step in script:
+        if step.held and step.seconds >= threshold:
+            raise ShowcaseError(f"a {step.seconds}s hold would complete the {threshold}s long press")
     fps = rig.config.app.FPS
     size = (rig.config.hardware.SCREEN_WIDTH, rig.config.hardware.SCREEN_HEIGHT)
     button = SimulatedButton()
@@ -176,12 +186,14 @@ def encode_mp4(ffmpeg: str, frames: Path, fps: int, target: Path) -> None:
 
 def capture_hero(rig: Rig, out_dir: Path, ffmpeg: str) -> list[Path]:
     """Render the hero run and encode ``hero.gif`` and ``hero.mp4`` into ``out_dir``."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    assert_demo(rig.config, rig.providers, rig.screens)
     fps = rig.config.app.FPS
     with tempfile.TemporaryDirectory(prefix="lcdstats-hero-") as workdir:
         frames = Path(workdir)
         write_frames(hero_frames(rig, LcdFrame(HERO_BACKGROUND)), frames)
-        gif, mp4 = out_dir / "hero.gif", out_dir / "hero.mp4"
-        encode_gif(ffmpeg, frames, fps, gif)
-        encode_mp4(ffmpeg, frames, fps, mp4)
-    return [gif, mp4]
+        built = (frames / "hero.gif", frames / "hero.mp4")
+        encode_gif(ffmpeg, frames, fps, built[0])
+        encode_mp4(ffmpeg, frames, fps, built[1])
+        # Both encodes succeeded and the size check passed: only now is out_dir touched
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return [Path(shutil.move(str(path), out_dir / path.name)) for path in built]
