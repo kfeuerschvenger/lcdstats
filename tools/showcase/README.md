@@ -51,11 +51,11 @@ Before any shot is rendered the rig checks, and exits non-zero with `FAIL` if an
 - The metrics, weather and container providers are the `Demo*` classes, and the screens read exactly those instances.
 - The local and public addresses the system screen shows are inside the RFC 5737 documentation ranges.
 
-Nothing touches the network, Docker or the hardware. The wall clock is fixed at 09:41 and the monotonic clock only moves when the capture advances it.
+Nothing touches the network, Docker or the hardware. The wall clock is fixed at 09:41 and the monotonic clock only moves when the capture advances it. The "14:32" on the weather screen is not a time of day: it is the weather refresh countdown, the 900 second interval minus the 28 second start clock.
 
 ## The hero
 
-The hero is a real `ScreenManager` driven by the same `InputHandler` state machine as the hardware, fed by a simulated button on a clock that advances one 30 FPS frame at a time. The script lives in `HERO_SCRIPT` in `hero.py`: system, a press to weather, a press to docker (both pages), a press to the duck for two dance loops, then a long press whose progress ring fills and is released before it completes. A release before the long press threshold counts as a short press, so the display wraps back to the system screen and the loop has no jump.
+The hero is a real `ScreenManager` driven by the same `InputHandler` state machine as the hardware, fed by a simulated button on a clock that advances one 30 FPS frame at a time. The script is built by `make_script` in `hero.py`: system, a press to weather, a press to docker (both pages), a press to the duck for two dance loops, then a long press whose progress ring fills and is released before it completes. A release before the long press threshold counts as a short press, so the display wraps back to the system screen and the loop has no jump.
 
 Demo metrics are read at whole seconds, the pace of the real metrics poller, so the figures tick once a second instead of flickering on every frame.
 
@@ -75,4 +75,4 @@ Each `showinfo` line is a distinct frame. The screens are still between presses,
 2. Run the capture and read the framed stills and a few hero frames.
 3. Commit the changed files under `docs/assets/screens/`.
 
-A new screen needs an entry in `SCREEN_SLUGS` (`stills.py`) and, if it belongs in the hero, a step in `HERO_SCRIPT`.
+A new screen needs an entry in `SCREEN_SLUGS` (`stills.py`) and, if it belongs in the hero, a step in `make_script`.
