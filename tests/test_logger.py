@@ -54,7 +54,8 @@ def test_output_has_timestamp_and_no_ansi_when_not_a_tty():
     line = stream.getvalue().strip()
     assert "\033[" not in line
     assert line.endswith("[INFO] [lcdstats.Plain] message")
-    assert line[2] == ":" and line[5] == ":"
+    assert line[2] == ":"
+    assert line[5] == ":"
 
 
 def test_log_file_is_written(tmp_path):

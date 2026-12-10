@@ -4,13 +4,16 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from config.config import DockerConfig
 from logger import get_logger
 from providers.models import ContainerInfo, ContainerState
 from providers.poller import Poller
 from utils.formatting import format_container_uptime
+
+if TYPE_CHECKING:
+    from docker import DockerClient
 
 logger = get_logger("Docker")
 
@@ -45,7 +48,7 @@ def parse_started_at(started_at: str) -> datetime | None:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
 
 
-def connect_docker() -> Any:
+def connect_docker() -> "DockerClient":
     """Create a Docker client and check the daemon answers. Raises on failure."""
     import docker
 
@@ -76,7 +79,7 @@ class RealContainerProvider:
         self._client_factory = client_factory
         self._clock = clock
         self._now = now
-        self._client: Any = None
+        self._client: DockerClient | None = None
         self._started_at_cache: dict[str, tuple[str, float, tuple[str, str]]] = {}
         self._lock = threading.Lock()
         self._state = ContainerState()
@@ -101,16 +104,9 @@ class RealContainerProvider:
         previous = self.list().containers
 
         if self._client is None:
-            try:
-                self._client = self._client_factory()
-                logger.info("Docker client connected")
-            except ImportError:
-                self._publish(ContainerState(error="Docker SDK not installed"))
-                return SDK_MISSING_RETRY_SECONDS
-            except Exception as error:
-                self._log_failure("Docker connection failed", error)
-                self._publish(ContainerState(containers=previous, error="No connection"))
-                return RETRY_SECONDS
+            retry_in = self._connect(previous)
+            if retry_in is not None:
+                return retry_in
 
         try:
             containers = self._read_containers()
@@ -123,10 +119,24 @@ class RealContainerProvider:
         self._publish(ContainerState(containers=containers))
         return self._config.CONTAINER_UPDATE_INTERVAL
 
+    def _connect(self, previous: tuple[ContainerInfo, ...]) -> float | None:
+        """Create the client. Returns the delay before the next poll when that failed, else None."""
+        try:
+            self._client = self._client_factory()
+            logger.info("Docker client connected")
+        except ImportError:
+            self._publish(ContainerState(error="Docker SDK not installed"))
+            return SDK_MISSING_RETRY_SECONDS
+        except Exception as error:
+            self._log_failure("Docker connection failed", error)
+            self._publish(ContainerState(containers=previous, error="No connection"))
+            return RETRY_SECONDS
+        return None
+
     @staticmethod
     def _log_failure(message: str, error: Exception) -> None:
         """Log the error type, the detail at debug level, and a hint when the socket is not readable."""
-        logger.warning(f"{message}: {type(error).__name__}")
+        logger.warning("%s: %s", message, type(error).__name__)
         logger.debug(str(error))
         if "permission denied" in str(error).lower():
             logger.warning("Docker socket permission denied, check that DOCKER_GID matches the docker group")
@@ -155,7 +165,7 @@ class RealContainerProvider:
             result.append(ContainerInfo(name=name, status=status, uptime=uptime))
         for stale in set(self._started_at_cache) - live_ids:
             del self._started_at_cache[stale]
-        logger.debug(f"Fetched {len(result)} containers")
+        logger.debug("Fetched %s containers", len(result))
         return tuple(result)
 
     def _started_at(self, container_id: str, now: float, marker: tuple[str, str]) -> str:

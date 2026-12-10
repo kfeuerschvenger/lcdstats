@@ -25,6 +25,7 @@ pi = [
 ]
 dev = [
     "pytest>=8",
+    "pytest-cov>=6",
     "ruff==0.17.6",
 ]
 
@@ -38,6 +39,11 @@ pythonpath = ["."]
 addopts = "-ra"
 # Deprecations are errors so a Pillow or numpy upgrade cannot break rendering silently.
 filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["."]
+relative_files = true
+omit = ["tests/*", "tools/*", ".venv/*"]
 
 [tool.ruff]
 line-length = 110

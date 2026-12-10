@@ -5,7 +5,7 @@
 FROM python:3.11-slim-bookworm AS builder
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -23,7 +23,16 @@ COPY requirements.txt .
 RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt
 
-COPY --chown=lcdstats:lcdstats . .
+# Only what the application imports, so nothing else in the build context reaches the image.
+# The files stay owned by root: the application only reads them, so the unprivileged user cannot modify them.
+COPY stats.py bootstrap.py input_handler.py logger.py rendering.py resource_manager.py screen_manager.py weather_data.py ./
+COPY config/ ./config/
+COPY devices/ ./devices/
+COPY providers/ ./providers/
+COPY utils/ ./utils/
+COPY views/ ./views/
+COPY fonts/ ./fonts/
+COPY resources/ ./resources/
 
 USER lcdstats
 

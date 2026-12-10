@@ -81,9 +81,11 @@ class ResourceManager:
         if key not in self._fonts:
             try:
                 self._fonts[key] = ImageFont.truetype(path, size)
-                logger.debug(f"Loaded font: {path} (size {size})")
+                logger.debug("Loaded font: %s (size %s)", path, size)
             except OSError as error:
-                logger.warning(f"Could not load font {path} size {size}: {error}, using the default font")
+                logger.warning(
+                    "Could not load font %s size %s: %s, using the default font", path, size, error
+                )
                 self._fonts[key] = ImageFont.load_default(size)
 
         return self._fonts[key]
@@ -97,7 +99,7 @@ class ResourceManager:
         """Get an icon character by name, a question mark when the name is unknown."""
         icon = ICON_CODES.get(name)
         if icon is None:
-            logger.warning(f"Icon '{name}' not found, using default")
+            logger.warning("Icon '%s' not found, using default", name)
             return ICON_CODES["unknown"]
         return icon
 

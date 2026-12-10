@@ -11,6 +11,7 @@ import logging.handlers
 import os
 import sys
 from pathlib import Path
+from typing import TextIO
 
 ROOT_LOGGER_NAME = "lcdstats"
 CONSOLE_FORMAT = "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
@@ -43,7 +44,7 @@ class ColoredFormatter(logging.Formatter):
             record.levelname = levelname
 
 
-def _supports_color(stream) -> bool:
+def _supports_color(stream: TextIO) -> bool:
     """Return True when the stream is an interactive terminal and colour is not disabled."""
     if os.environ.get("NO_COLOR"):
         return False
@@ -57,7 +58,9 @@ class AppLogger:
     _handlers: list[logging.Handler] = []
 
     @classmethod
-    def setup(cls, level: int = logging.INFO, log_file: str | None = None, stream=None) -> None:
+    def setup(
+        cls, level: int = logging.INFO, log_file: str | None = None, stream: TextIO | None = None
+    ) -> None:
         """
         Configure logging. Safe to call again: the previous handlers are replaced.
 

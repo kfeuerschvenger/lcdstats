@@ -27,10 +27,12 @@ def format_uptime(seconds: float | None) -> str:
     days, remainder = divmod(total_minutes, 24 * 60)
     hours, minutes = divmod(remainder, 60)
     if days:
-        return f"{days}d {hours}h {minutes}m"
-    if hours:
-        return f"{hours}h {minutes}m"
-    return f"{minutes}m"
+        text = f"{days}d {hours}h {minutes}m"
+    elif hours:
+        text = f"{hours}h {minutes}m"
+    else:
+        text = f"{minutes}m"
+    return text
 
 
 def format_timezone_clock(now: datetime) -> str:

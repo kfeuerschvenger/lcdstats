@@ -45,7 +45,7 @@ class FourthScreen(Screen):
     def load_gif(self) -> None:
         """Load the GIF file and prepare the frames. A missing file leaves the placeholder."""
         if not self.gif_path.is_file():
-            logger.warning(f"Animation not found at {self.gif_path}, showing a placeholder")
+            logger.warning("Animation not found at %s, showing a placeholder", self.gif_path)
             return
 
         default_ms = self.config.visual.GIF_DEFAULT_FRAME_DURATION_MS
@@ -57,12 +57,12 @@ class FourthScreen(Screen):
                     duration_ms = frame.info.get("duration") or default_ms
                     self.durations.append(max(MIN_FRAME_SECONDS, duration_ms / 1000))
         except (OSError, SyntaxError, ValueError) as error:
-            logger.warning(f"Could not read the animation {self.gif_path}: {error}, showing a placeholder")
+            logger.warning("Could not read the animation %s: %s, showing a placeholder", self.gif_path, error)
             self.frames.clear()
             self.durations.clear()
             return
 
-        logger.info(f"Animation loaded: {len(self.frames)} frames from {self.gif_path.name}")
+        logger.info("Animation loaded: %s frames from %s", len(self.frames), self.gif_path.name)
 
     def update(self, delta: float) -> None:
         """Advance the animation by ``delta`` seconds, skipping frames if the loop ran slowly."""

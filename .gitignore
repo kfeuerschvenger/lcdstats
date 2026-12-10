@@ -51,6 +51,8 @@ docker-compose.override.yml
 # Testing
 .pytest_cache/
 .coverage
+coverage.xml
+.scannerwork/
 htmlcov/
 
 # Environment variables
