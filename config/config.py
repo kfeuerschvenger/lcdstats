@@ -6,6 +6,7 @@ tests and tools never depend on ``os.environ``. A malformed value falls back to
 its default and is reported through ``Config.warnings`` instead of raising.
 """
 
+import math
 import os
 import platform
 from collections.abc import Mapping
@@ -34,6 +35,7 @@ Color4 = tuple[int, int, int, int]
 class HardwareConfig:
     """Pins and panel geometry for the Raspberry Pi display (BCM numbering)."""
 
+    GPIO_CHIP: str = "/dev/gpiochip0"  # the header chip, /dev/gpiochip4 on older Pi 5 kernels
     BUTTON_PIN: int = 18
 
     SCREEN_WIDTH: int = 128
@@ -190,7 +192,7 @@ def _text(env: Mapping[str, str], key: str, default: str) -> str:
     return value.strip() if value and value.strip() else default
 
 
-def _number(env, key, default, cast, problems, minimum=None):
+def _number(env, key, default, cast, problems, minimum=None, maximum=None):
     """Parse a number, recording a problem and using the default when it is malformed."""
     raw = env.get(key)
     if raw is None or not raw.strip():
@@ -200,8 +202,14 @@ def _number(env, key, default, cast, problems, minimum=None):
     except ValueError:
         problems.append(f"{key}={raw!r} is not a valid number, using {default}")
         return default
+    if not math.isfinite(value):
+        problems.append(f"{key}={raw!r} is not a finite number, using {default}")
+        return default
     if minimum is not None and value < minimum:
         problems.append(f"{key}={raw!r} is below {minimum}, using {default}")
+        return default
+    if maximum is not None and value > maximum:
+        problems.append(f"{key}={raw!r} is above {maximum}, using {default}")
         return default
     return value
 
@@ -236,7 +244,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     """
     Build the configuration from an environment mapping.
 
-    Recognised variables: DISPLAY_MODE, ESP32_HOST, ESP32_PORT, LCDSTATS_DEMO,
+    Recognised variables: DISPLAY_MODE, ESP32_HOST, ESP32_PORT, GPIO_CHIP, LCDSTATS_DEMO,
     LCDSTATS_PUBLIC_IP, LCDSTATS_GIF_PATH, WEATHER_API_KEY, WEATHER_LOCATION and
     WEATHER_UPDATE_INTERVAL. The legacy IS_RASPBERRY is honored when LCDSTATS_DEMO
     is unset: IS_RASPBERRY=true means real data.
@@ -265,12 +273,16 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         PUBLIC_IP_ENABLED=_flag(env, "LCDSTATS_PUBLIC_IP", True, problems),
     )
 
-    display = DisplayConfig(ESP32_PORT=_number(env, "ESP32_PORT", DisplayConfig.ESP32_PORT, int, problems, 1))
+    port = _number(env, "ESP32_PORT", DisplayConfig.ESP32_PORT, int, problems, minimum=1, maximum=65535)
+    display = DisplayConfig(ESP32_PORT=port)
+
+    hardware = HardwareConfig(GPIO_CHIP=_text(env, "GPIO_CHIP", HardwareConfig.GPIO_CHIP))
 
     gif_path = _text(env, "LCDSTATS_GIF_PATH", VisualConfig.GIF_DEFAULT_PATH)
     visual = VisualConfig(GIF_DEFAULT_PATH=gif_path)
 
     return Config(
+        hardware=hardware,
         api=api,
         display=display,
         visual=visual,

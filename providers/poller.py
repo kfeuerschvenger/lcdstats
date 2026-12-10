@@ -1,5 +1,6 @@
 """A small background thread that repeats a step."""
 
+import math
 import threading
 from collections.abc import Callable
 
@@ -8,6 +9,8 @@ from logger import get_logger
 logger = get_logger("Poller")
 
 ERROR_DELAY = 5.0
+MIN_DELAY = 0.01  # a zero or negative delay would spin the thread
+MAX_DELAY = 86400.0
 
 
 class Poller:
@@ -42,8 +45,12 @@ class Poller:
         """Thread body."""
         while not self._stop.is_set():
             try:
-                delay = self._step()
+                delay = float(self._step())
+                if not math.isfinite(delay):
+                    logger.warning(f"{self._name} step returned a non-finite delay, using {ERROR_DELAY}s")
+                    delay = ERROR_DELAY
+                delay = min(max(delay, MIN_DELAY), MAX_DELAY)
+                self._stop.wait(delay)
             except Exception:
                 logger.exception(f"{self._name} step failed")
-                delay = ERROR_DELAY
-            self._stop.wait(delay)
+                self._stop.wait(ERROR_DELAY)

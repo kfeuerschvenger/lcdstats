@@ -2,6 +2,8 @@
 
 import threading
 
+import pytest
+
 from providers.demo import DemoContainerProvider, DemoMetricsProvider, DemoWeatherProvider
 from providers.poller import Poller
 
@@ -57,6 +59,26 @@ def test_poller_runs_the_step_repeatedly_and_stops():
     settled = len(count)
     assert settled >= 3
     assert len(count) == settled
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1.0, 0.0, "soon", None])
+def test_poller_survives_an_invalid_delay(monkeypatch, bad):
+    monkeypatch.setattr("providers.poller.ERROR_DELAY", 0.01)
+    recovered = threading.Event()
+    calls = []
+
+    def step():
+        calls.append(1)
+        if len(calls) == 1:
+            return bad
+        recovered.set()
+        return 10.0
+
+    poller = Poller("invalid-delay", step)
+    poller.start()
+    assert recovered.wait(2.0)
+    assert poller._thread.is_alive()
+    poller.stop()
 
 
 def test_poller_survives_an_exception_in_the_step(monkeypatch):

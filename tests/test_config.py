@@ -50,6 +50,29 @@ def test_malformed_numbers_do_not_raise_and_are_reported():
     assert len(config.problems) == 2
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "NaN"])
+def test_non_finite_weather_interval_is_rejected(value):
+    config = load_config({"WEATHER_UPDATE_INTERVAL": value})
+    assert config.api.WEATHER_UPDATE_INTERVAL == 900.0
+    assert any("WEATHER_UPDATE_INTERVAL" in problem for problem in config.problems)
+
+
+@pytest.mark.parametrize("value", ["65536", "99999999999999999999", "-1"])
+def test_an_esp32_port_outside_the_valid_range_is_rejected(value):
+    config = load_config({"ESP32_PORT": value})
+    assert config.display.ESP32_PORT == 8080
+    assert any("ESP32_PORT" in problem for problem in config.problems)
+
+
+def test_the_highest_esp32_port_is_accepted():
+    assert load_config({"ESP32_PORT": "65535"}).display.ESP32_PORT == 65535
+
+
+def test_gpio_chip_is_configurable():
+    assert load_config({}).hardware.GPIO_CHIP == "/dev/gpiochip0"
+    assert load_config({"GPIO_CHIP": "/dev/gpiochip4"}).hardware.GPIO_CHIP == "/dev/gpiochip4"
+
+
 def test_too_small_weather_interval_is_rejected():
     config = load_config({"WEATHER_UPDATE_INTERVAL": "5"})
     assert config.api.WEATHER_UPDATE_INTERVAL == 900.0
