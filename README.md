@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/kfeuerschvenger/lcdstats/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kfeuerschvenger/lcdstats/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FFD23F?style=flat-square" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.13-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11 and 3.13">
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11 or newer">
   <img src="https://img.shields.io/badge/raspberry%20pi-5-C51A4A?style=flat-square&logo=raspberrypi&logoColor=white" alt="Raspberry Pi 5">
   <img src="https://img.shields.io/badge/esp32--c3-wifi-E7352C?style=flat-square&logo=espressif&logoColor=white" alt="ESP32-C3">
 </p>
@@ -67,7 +67,7 @@ Four screens, one button. A short press moves to the next one, a long press (3 s
 ## What makes it special
 
 - **Two ways to light the panel.** Wire the ILI9163 straight to the Pi over SPI, or let the Pi stream frames over Wi-Fi to an ESP32-C3 that drives the same panel. A third mode, a desktop window, is there for development.
-- **A hand-written ILI9163 driver.** I could not find a maintained CPython driver for this panel that runs on a Pi through `spidev`, so [`devices/ILI9163.py`](devices/ILI9163.py) is written from the datasheet. It sends a full frame in one SPI transfer and recovers from bus errors with backoff. See [HARDWARE.md](docs/HARDWARE.md#the-ili9163-driver).
+- **A hand-written ILI9163 driver.** I could not find a maintained CPython driver for this panel that runs on a Pi through `spidev`, so [`devices/ILI9163.py`](devices/ILI9163.py) is written for this project. It sends a full frame in one SPI transfer and recovers from bus errors with backoff. See [HARDWARE.md](docs/HARDWARE.md#the-ili9163-driver).
 - **The screen never waits for the network.** Providers poll on background threads and publish immutable snapshots, so drawing never blocks. Frames are cached and the drivers skip identical ones.
 - **Demo mode out of the box.** On Windows and macOS every provider is simulated, so you can see all four screens without any hardware.
 
@@ -164,7 +164,7 @@ The 3D-printed enclosure is my own design: a front frame for the panel, two back
 <p align="center">
   <img src="docs/assets/photos/device-esp32-waiting.jpg" alt="The ESP32 build waiting for a client, with the mascot covering the addresses" width="420">
   <br>
-  <sub>The ESP32 build waiting for a client. The on-screen text is from an earlier firmware build that used Spanish, and the mascot covers the addresses. The committed firmware shows English.</sub>
+  <sub>The ESP32 build waiting for a client. The on-screen text in this photo is Spanish; the firmware in this repository shows English. The mascot covers the addresses.</sub>
 </p>
 
 ## Dive deeper
@@ -177,6 +177,8 @@ The 3D-printed enclosure is my own design: a front frame for the panel, two back
 | [TESTING.md](docs/TESTING.md) | pytest, coverage, demo providers, screenshots, the SonarQube profile |
 | [CI.md](docs/CI.md) | GitHub Actions jobs, ruff, Dependabot, branch flow |
 | [ROADMAP.md](docs/ROADMAP.md) | What is pending and what is next |
+
+The deep docs are English only.
 
 ## Contributing
 

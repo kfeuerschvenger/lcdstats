@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/kfeuerschvenger/lcdstats/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kfeuerschvenger/lcdstats/ci.yml?branch=main&style=flat-square&label=CI" alt="Estado de CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FFD23F?style=flat-square" alt="Licencia MIT"></a>
-  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.13-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11 y 3.13">
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11 o superior">
   <img src="https://img.shields.io/badge/raspberry%20pi-5-C51A4A?style=flat-square&logo=raspberrypi&logoColor=white" alt="Raspberry Pi 5">
   <img src="https://img.shields.io/badge/esp32--c3-wifi-E7352C?style=flat-square&logo=espressif&logoColor=white" alt="ESP32-C3">
 </p>
@@ -67,7 +67,7 @@ Cuatro pantallas y un botón. Una pulsación corta pasa a la siguiente, una puls
 ## Qué lo hace especial
 
 - **Dos formas de encender el panel.** Conecta el ILI9163 directo a la Pi por SPI, o deja que la Pi envíe los cuadros por Wi-Fi a un ESP32-C3 que maneja el mismo panel. Un tercer modo, una ventana de escritorio, sirve para desarrollar.
-- **Un driver ILI9163 escrito a mano.** No encontré un driver de CPython mantenido para este panel que funcione en una Pi mediante `spidev`, así que [`devices/ILI9163.py`](devices/ILI9163.py) está escrito a partir de la hoja de datos. Envía un cuadro completo en una sola transferencia SPI y se recupera de errores del bus con espera creciente. Ver [HARDWARE.md](docs/HARDWARE.md#the-ili9163-driver).
+- **Un driver ILI9163 escrito a mano.** No encontré un driver de CPython mantenido para este panel que funcione en una Pi mediante `spidev`, así que [`devices/ILI9163.py`](devices/ILI9163.py) está escrito para este proyecto. Envía un cuadro completo en una sola transferencia SPI y se recupera de errores del bus con espera creciente. Ver [HARDWARE.md](docs/HARDWARE.md#the-ili9163-driver).
 - **La pantalla nunca espera a la red.** Los proveedores consultan en hilos de fondo y publican instantáneas inmutables, así que dibujar nunca se bloquea. Los cuadros se guardan en caché y los drivers omiten los idénticos.
 - **Modo demo de fábrica.** En Windows y macOS todos los proveedores son simulados, así que puedes ver las cuatro pantallas sin ningún hardware.
 
@@ -164,7 +164,7 @@ La caja impresa en 3D es un diseño propio: un marco frontal para el panel, dos 
 <p align="center">
   <img src="docs/assets/photos/device-esp32-waiting.jpg" alt="El montaje con ESP32 esperando un cliente, con la mascota tapando las direcciones" width="420">
   <br>
-  <sub>El montaje con ESP32 esperando un cliente. El texto en pantalla corresponde a una versión anterior del firmware que usaba español, y la mascota tapa las direcciones. El firmware del repositorio muestra inglés.</sub>
+  <sub>El montaje con ESP32 esperando un cliente. El texto en pantalla de esta foto está en español; el firmware de este repositorio muestra inglés. La mascota tapa las direcciones.</sub>
 </p>
 
 ## Profundizar
