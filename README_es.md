@@ -161,6 +161,7 @@ Los ajustes se leen de variables de entorno. Un valor vacío equivale al valor p
 | `ESP32_HOST` | vacío | Dirección del ESP32. Obligatoria en modo `esp32` |
 | `ESP32_PORT` | `8080` | Puerto TCP del firmware |
 | `GPIO_CHIP` | `/dev/gpiochip0` | Dispositivo GPIO. `/dev/gpiochip4` en kernels antiguos de la Pi 5 |
+| `PANEL_COLUMN_OFFSET`, `PANEL_ROW_OFFSET` | `0` | Píxeles que se suman a cada dirección de ventana en el panel de la Pi. Algunos módulos necesitan 2 y 3 |
 | `LCDSTATS_DEMO` | `true` salvo en Linux | Métricas, clima y contenedores simulados |
 | `LCDSTATS_PUBLIC_IP` | `true` | `false` omite la consulta de la IP pública |
 | `LCDSTATS_GIF_PATH` | `resources/duck.gif` | Animación de la cuarta pantalla |

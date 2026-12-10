@@ -57,7 +57,7 @@ Notes on the wiring in code:
 
 - Chip select is driven in software through a GPIO line, while the kernel device opened is `/dev/spidev0.0`. The kernel also drives its own CE0 line (GPIO 8) for that device, which this wiring leaves unconnected.
 - The button is active low with the internal pull-up enabled. It is polled once per frame (30 Hz) with a 30 ms debounce. A long press is 3 seconds and fires while the button is still held. If `python-periphery` is missing or the GPIO open fails, the app logs the error and keeps running without a button.
-- Pins, panel size and rotation are code constants in `config/config.py`. Only the GPIO chip is overridable, through `GPIO_CHIP`.
+- Pins, panel size and rotation are code constants in `config/config.py`. The GPIO chip is overridable through `GPIO_CHIP`, and the window offsets through `PANEL_COLUMN_OFFSET` and `PANEL_ROW_OFFSET`.
 - SPI must be enabled for `/dev/spidev0.0` to exist: `raspi-config`, Interface Options, SPI.
 
 ### GPIO chip
@@ -77,7 +77,7 @@ Notes on the wiring in code:
 | Buffers | `front_buffer` and `back_buffer`, `uint16` arrays of shape (height, width) |
 | Duplicate frames | `display()` skips a frame equal to the front buffer |
 | Rotation | The value is reduced with `int(rotation) % 360`, and the result must be 0, 90, 180 or 270 (so 450 and -90 are accepted). It maps to a MADCTL value with the BGR bit set, and any other result raises `ValueError`. The application passes 0 |
-| Windowing | Column and row ranges 0 to 127 with no offset |
+| Windowing | Column and row ranges 0 to 127, shifted by `column_offset` and `row_offset`. Both default to 0, so the default is no offset. Set them with `PANEL_COLUMN_OFFSET` and `PANEL_ROW_OFFSET` (0 to 64), or the constructor arguments of the same names |
 | Failure handling | A failed frame is logged at once, then at most one line per 30 s with the count of lost frames. Each consecutive failure doubles the pause before the next write, from 0.5 s up to 10 s. A success logs the recovery and clears the backoff |
 | Cleanup | `close()` is idempotent and releases the SPI device and the three GPIO lines. A failure during `__init__` closes what was opened before re-raising |
 
@@ -102,6 +102,10 @@ Initialisation sequence, after a hardware reset (RST low 250 ms, high 300 ms). E
 | DISPON | 0x29 | none | 150 |
 
 After the sequence the constructor waits 0.5 s and clears the panel to black.
+
+### Window offsets
+
+Many 1.44 inch 128x128 ILI9163 modules have a controller whose RAM is larger than the glass (132x162), so the visible area starts a few pixels in. The firmware was calibrated on such a module and adds a column offset of 2 and a row offset of 3. The Python driver defaults to 0 and 0, which is the behaviour it always had. Which value is right depends on the module, not on the host. Symptoms of a wrong offset are a bright line or noise on one edge and the picture shifted by a few pixels. If the `grid` demo shows that, set `PANEL_COLUMN_OFFSET=2` and `PANEL_ROW_OFFSET=3` and run it again. The offsets are not verified on the Pi path yet, see the [roadmap](ROADMAP.md#hardware-validation).
 
 To check orientation and offsets on real hardware, stop the app and run `python -m tools.hardware_demo grid` on the Pi. The tool is described in [TESTING.md](TESTING.md#manual-hardware-demos).
 
@@ -146,15 +150,17 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 | `DISCONNECTED_TIMEOUT` | 180000 ms disconnected before going idle |
 | `EXPECTED_PAYLOAD_SIZE` | 128 x 128 x 2 = 32768 |
 
-`config.h` is committed with placeholders for the network name and the password, and with example values for the static address, the gateway, the subnet and the DNS servers. Edit it locally and never commit real credentials.
+`config.h` is committed with placeholders for the network name and the password, and with placeholder values for the static address, the gateway, the subnet and the DNS servers. The addresses come from the documentation range 192.0.2.0/24 (RFC 5737) and are not real. Edit it locally and never commit real credentials or your own addresses.
 
-`STATIC_IP_ENABLED` is defined by default, so the firmware starts with the static address from `config.h`. The firmware tests it with `#ifdef`, so only its presence matters: for DHCP, remove the `#define STATIC_IP_ENABLED` line or comment it out. Setting it to `false` does not turn it off. For a static setup, change the address (`STATIC_IP_0` to `STATIC_IP_3`), the gateway (`GATEWAY_IP_*`), the subnet (`SUBNET_*`) and the DNS servers (`PRIMARY_DNS_*` and `SECONDARY_DNS_*`) to match your network.
+`STATIC_IP_ENABLED` is 0 by default, so the firmware asks the router for an address with DHCP. It is tested by value: set it to 1 to use the static address instead. For a static setup, replace the address (`STATIC_IP_0` to `STATIC_IP_3`), the gateway (`GATEWAY_IP_*`), the subnet (`SUBNET_*`) and the DNS servers (`PRIMARY_DNS_*` and `SECONDARY_DNS_*`) with values valid for your network.
+
+The server is created whenever Wi-Fi is up, including after a reconnect. If the link drops, the firmware closes the client and the server, retries every `WIFI_RECONNECT_INTERVAL` (10 s) without blocking the loop, and starts the server again once the link is back. The address is read again after a reconnect, so with DHCP the screen shows the new one.
 
 ### Flashing
 
 1. Install the Arduino IDE and the `esp32` board package by Espressif Systems.
 2. Install ArduinoJson 6.x by Benoit Blanchon (the Library Manager offers 7.x by default).
-3. Edit the network settings in `esp32_display_server/config.h`: the Wi-Fi name and password, and either the static values or, for DHCP, remove the `STATIC_IP_ENABLED` define (see above).
+3. Edit the network settings in `esp32_display_server/config.h`: the Wi-Fi name and password. Leave `STATIC_IP_ENABLED` at 0 for DHCP, or set it to 1 and fill in the static values (see above). The device is easier to find if you reserve its address in the router.
 4. Open `esp32_display_server.ino`, choose the board ESP32C3 Dev Module and your serial port, and upload.
 5. Open the serial monitor at 115200 baud and press reset. You should see the Wi-Fi connection, the assigned address and `Server started on port 8080`. The panel shows the disconnected screen with that address.
 6. Set `ESP32_HOST` on the Python side to that address.
@@ -182,8 +188,11 @@ One client at a time, with Nagle's algorithm disabled. The firmware sends the ha
 | GCV (0xE2) | sent | not sent |
 | NORON (0x13) | not sent | sent |
 | SLPOUT pause | 150 ms | 255 ms |
-| Window offsets | none | column 2, row 3 |
+| Window offsets | 0 and 0 by default, configurable | column 2, row 3, fixed in `config.h` |
+| Windows in the init sequence | CASET and PASET 0 to 127, no offset | none sent |
 | Byte order on the wire | big-endian, built with numpy | the firmware swaps each byte pair in the buffer before writing |
+
+The two initialisation sequences differ in values (FRMCTR1, VMOFCTR), in commands (GCV, NORON) and in pauses. None of these differences is provably equivalent, because they change the frame rate, the contrast voltages and the gamma, so they were left as they are until both are compared on the same panel. The firmware was tuned on one module and the Python driver on another, which is also why the offsets differ.
 
 Known issues in the firmware are tracked in the [roadmap](ROADMAP.md#firmware-hardening).
 

@@ -161,6 +161,7 @@ Settings come from environment variables. An empty value means the default, and 
 | `ESP32_HOST` | empty | Address of the ESP32. Required in `esp32` mode |
 | `ESP32_PORT` | `8080` | TCP port of the firmware |
 | `GPIO_CHIP` | `/dev/gpiochip0` | GPIO device. `/dev/gpiochip4` on older Pi 5 kernels |
+| `PANEL_COLUMN_OFFSET`, `PANEL_ROW_OFFSET` | `0` | Pixels added to every window address on the Pi panel. Some modules need 2 and 3 |
 | `LCDSTATS_DEMO` | `true` except on Linux | Simulated metrics, weather and containers |
 | `LCDSTATS_PUBLIC_IP` | `true` | `false` skips the public IP lookup |
 | `LCDSTATS_GIF_PATH` | `resources/duck.gif` | Animation for the fourth screen |

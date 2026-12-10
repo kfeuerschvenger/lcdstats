@@ -37,6 +37,7 @@ flowchart TD
 | `DISPLAY_MODE` | `auto` | App, base compose (default `esp32`), image (`esp32`) | `auto`, `window`, `esp32` or `raspberry`, lowercased. An unknown value falls back to `auto` with a warning. The `--display` flag defaults to it |
 | `ESP32_HOST` | empty | App, base compose | Address of the ESP32. Needed only for `esp32` mode. Empty in that mode stops startup with exit code 1 |
 | `ESP32_PORT` | `8080` | App only | Integer 1 to 65535. Not passed through by compose |
+| `PANEL_COLUMN_OFFSET`, `PANEL_ROW_OFFSET` | `0` | App, SPI compose | Pixels added to every column and row window address of the Pi panel, 0 to 64. Some 128x128 modules need 2 and 3. See [HARDWARE.md](HARDWARE.md#the-ili9163-driver) |
 | `GPIO_CHIP` | `/dev/gpiochip0` | App, SPI compose | GPIO device for the DC, RST, CS and button lines. `/dev/gpiochip4` on older Pi 5 kernels |
 | `LCDSTATS_DEMO` | `true` off Linux, `false` on Linux | App, base compose (`true`), Pi compose (`false`) | `true` makes every provider return simulated data |
 | `IS_RASPBERRY` | unset | App only | Legacy. Read only when `LCDSTATS_DEMO` is unset or empty. `true` means real data |

@@ -22,8 +22,6 @@ flowchart LR
 
 Findings from reading the ESP32 sketch, still to fix:
 
-- **Static address cannot be turned off.** `network.cpp` tests `#ifdef STATIC_IP_ENABLED`, and `config.h` defines the macro as `true`. Setting it to `false` still leaves it defined, so the static address stays active. DHCP today needs the `#define` removed or commented out. The fix is to test the macro's value.
-- **Possible null pointer after a late Wi-Fi connection.** `NetworkManager::begin()` creates the TCP server only when Wi-Fi is connected at boot. If it connects later, `update()` calls `server->available()` on a null pointer.
 - **No Wi-Fi recovery while idle.** `network.update()` and its reconnect run only in the disconnected and connected states, never in idle.
 - **Shared buffer swapped in place.** `display.cpp` swaps the byte order of the shared buffer in `update()`. A later `update()` without a new payload, such as the progress ring being redrawn, would work on bytes that are already swapped.
 - **Plain text credentials.** The network password sits in `config.h` in plain text and the protocol has no authentication. A shared secret in the handshake would close that.
@@ -34,7 +32,10 @@ The Python side is tested without hardware, so these depend on running it on rea
 
 - Throughput of the 32768 byte `writebytes2` frame at 30 MHz on a Pi 5.
 - The chip select wiring: the driver toggles GPIO 5 in software while the kernel also drives CE0 (GPIO 8) for `/dev/spidev0.0`.
-- Window offsets: the firmware adds a column offset of 2 and a row offset of 3, and the Python driver adds none. Which one the panel needs on the Pi path, and the matching initialisation constants, should be confirmed with the `grid` hardware demo.
+- Window offsets: the Python driver now takes `PANEL_COLUMN_OFFSET` and `PANEL_ROW_OFFSET`, default 0, and the firmware uses 2 and 3. Which pair the panel needs on the Pi path, and whether the FRMCTR1, VMOFCTR, GCV and NORON differences between the two init sequences matter, should be confirmed with the `grid` hardware demo.
+- The CASET and PASET writes in `set_window` send the address bytes in the same transfer as the command, with DC low, where the controller expects them as data with DC high. Confirm on the panel that the frame lands in the right window, and split the transfer if it does not.
+- Firmware Wi-Fi recovery: with the router unplugged and plugged back, the serial log shows the reconnect and `Server started on port 8080`, and a Python client connects again without a reset. Same with `STATIC_IP_ENABLED` set to 0 and to 1.
+- Firmware build: the sketch has not been compiled against the current ESP32 Arduino core, 2.x and 3.x both.
 - A button press shorter than one frame (33 ms) at 30 Hz polling.
 - The unprivileged container opening the SPI and GPIO devices through `group_add`.
 - The idle state of the firmware as seen from a Python client (the client times out the handshake and backs off).
