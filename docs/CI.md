@@ -7,7 +7,7 @@
 
 # CI
 
-The GitHub Actions workflow, its jobs and matrices, the ruff pin, Dependabot and the branch flow.
+The GitHub Actions workflow, its jobs and matrices, the ruff setup, Dependabot and the branch flow.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#FFD23F", "primaryTextColor": "#0E1116", "primaryBorderColor": "#FF8C1A", "lineColor": "#2196F3", "fontFamily": "monospace"}}}%%
@@ -31,7 +31,7 @@ One file, `.github/workflows/ci.yml`, named `CI`.
 | Triggers | `push` and `pull_request` on `main` and `develop` |
 | Permissions | `contents: read` |
 | Runner | `ubuntu-latest` for every job |
-| Actions | `actions/checkout@v7`, `actions/setup-python@v7`, `docker/setup-qemu-action@v4`, `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, `actions/upload-artifact@v7`, all referenced by tag |
+| Actions | checkout, setup-python, QEMU, Buildx, build-push and upload-artifact, each referenced by tag. The exact versions are in `.github/workflows/ci.yml` |
 | Cache | pip keyed on `pyproject.toml`, and the Docker layer cache in the GitHub Actions cache, one scope per platform |
 | Not present | Concurrency groups, job timeouts, compose validation, firmware compile, deploy |
 
@@ -53,12 +53,12 @@ Name `docker (<platform>)`, `fail-fast: false`, matrix `linux/amd64` and `linux/
 | 3.13 | latest allowed, and this row runs `pytest --cov --cov-report=xml` and uploads `coverage.xml` as the `coverage` artifact |
 | 3.11 | pinned to `12.0.0`, the oldest version the project claims to support |
 
-Steps: `python -m pip install -e ".[dev]"`, the Pillow pin for the third row, `python -m pip list`, then the tests. Python 3.12 is not in the matrix. The job names are what branch protection matches: renaming a job or changing a matrix changes them.
+Steps: `python -m pip install -e ".[dev]"`, the Pillow pin for the third row, `python -m pip list`, then the tests. Python 3.12 is not in the matrix. Required status checks in the repository settings match on job names, so renaming a job or changing a matrix changes the names those checks look for.
 
 ## Ruff
 
-- Pinned exactly as `ruff==0.17.6` in the `dev` extra. Bump it on purpose and in its own commit, since a newer ruff can change `ruff format` output and fail `format --check` on untouched files.
-- Configuration in `pyproject.toml`: line length 110, target `py311`, rule sets `E F W I B UP SIM`, first-party packages `config`, `devices`, `providers`, `utils`, `views`. The firmware folder and `.venv` are excluded.
+- Pinned to an exact version in the `dev` extra of `pyproject.toml`. Bump it on purpose and in its own commit, since a newer ruff can change `ruff format` output and fail `format --check` on untouched files.
+- Configuration, including line length, target version, rule sets, first-party packages and exclusions, is in the ruff section of `pyproject.toml`.
 - Local equivalents: `python -m ruff check .`, `python -m ruff format --check .` (drop `--check` to fix), `python -m pytest`.
 
 ## Dependabot
@@ -71,6 +71,8 @@ Steps: `python -m pip install -e ".[dev]"`, the Pillow pin for the third row, `p
 The pip ecosystem reads `pyproject.toml` and the `requirements*.txt` files, which must stay in step. Dependabot security updates ignore `target-branch` and open against the default branch: close those and redo the bump on `develop`.
 
 ## Branch flow
+
+This is the project's branch-flow convention. Branch protection and merge settings are repository settings configured on GitHub, outside this repository, so check them there.
 
 - `main` is the default branch and `develop` is the integration branch.
 - Work happens on a typed branch (`feature/`, `fix/`, `chore/`, `docs/`, `refactor/`, `test/`) and is opened as a pull request into `develop`. Feature pull requests are squash-merged, so each lands as one conventional commit with the PR number appended.
