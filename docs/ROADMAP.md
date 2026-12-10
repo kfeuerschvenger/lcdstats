@@ -33,7 +33,7 @@ The Python side is tested without hardware, so these depend on running it on rea
 - Throughput of the 32768 byte `writebytes2` frame at 30 MHz on a Pi 5.
 - The chip select wiring: the driver toggles GPIO 5 in software while the kernel also drives CE0 (GPIO 8) for `/dev/spidev0.0`.
 - Window offsets: the Python driver now takes `PANEL_COLUMN_OFFSET` and `PANEL_ROW_OFFSET`, default 0, and the firmware uses 2 and 3. Which pair the panel needs on the Pi path, and whether the FRMCTR1, VMOFCTR, GCV and NORON differences between the two init sequences matter, should be confirmed with the `grid` hardware demo.
-- The CASET and PASET writes in `set_window` send the address bytes in the same transfer as the command, with DC low, where the controller expects them as data with DC high. Confirm on the panel that the frame lands in the right window, and split the transfer if it does not.
+- The window commands: `set_window` now sends the CASET and PASET parameters as data, with DC high. With offset 0 the window matches what the init sequence already set, so the picture should not move. Confirm on the panel, then try the offsets.
 - Firmware Wi-Fi recovery: with the router unplugged and plugged back, the serial log shows the reconnect and `Server started on port 8080`, and a Python client connects again without a reset. Same with `STATIC_IP_ENABLED` set to 0 and to 1.
 - Firmware build: the sketch has not been compiled against the current ESP32 Arduino core, 2.x and 3.x both.
 - A button press shorter than one frame (33 ms) at 30 Hz polling.

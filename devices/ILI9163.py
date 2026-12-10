@@ -231,9 +231,14 @@ class ILI9163(Device):
         x1 = x1 if x1 is not None else self.width - 1
         y1 = y1 if y1 is not None else self.height - 1
         cx, cy = self.column_offset, self.row_offset
-        self._write([CMD_CASET] + self._pack_coords(x0 + cx, x1 + cx), True)
-        self._write([CMD_PASET] + self._pack_coords(y0 + cy, y1 + cy), True)
-        self._write([CMD_RAMWR], True)
+        # Each command byte goes with DC low and its parameters with DC high. Sent as
+        # commands, the parameters would be read as NOP or undefined opcodes and the
+        # window would silently stay at whatever the init sequence set.
+        self._write([CMD_CASET], is_command=True)
+        self._write(self._pack_coords(x0 + cx, x1 + cx), is_command=False)
+        self._write([CMD_PASET], is_command=True)
+        self._write(self._pack_coords(y0 + cy, y1 + cy), is_command=False)
+        self._write([CMD_RAMWR], is_command=True)
 
     def clear(self, color: int = COLOR_BLACK) -> None:
         """

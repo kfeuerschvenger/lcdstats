@@ -214,8 +214,24 @@ def test_unsupported_rotation_is_rejected(driver):
 
 
 def window_writes(spi):
-    """The CASET and PASET writes of the last frame, as raw byte strings."""
-    return [bytes(w) for w in spi.writes if w and w[0] in (0x2A, 0x2B)][-2:]
+    """The CASET and PASET commands joined to the parameter write that follows each."""
+    writes = [bytes(w) for w in spi.writes]
+    joined = [writes[i] + writes[i + 1] for i, w in enumerate(writes[:-1]) if w in (b"\x2a", b"\x2b")]
+    return joined[-2:]
+
+
+def test_window_parameters_are_sent_as_data(driver):
+    display = driver.ILI9163()
+    dc = FakeGpio.instances[0]
+    spi = FakeSpi.instances[0]
+    dc.writes.clear()
+    spi.writes.clear()
+    display.set_window()
+    # DC low for CASET, PASET and RAMWR, high for the two parameter blocks.
+    assert dc.writes == [False, True, False, True, False]
+    assert spi.writes[0] == b"\x2a"
+    assert spi.writes[2] == b"\x2b"
+    assert spi.writes[4] == b"\x2c"
 
 
 def test_the_window_has_no_offset_by_default(driver):
