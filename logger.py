@@ -1,140 +1,111 @@
 """
-Centralized logging system for LCD Stats application.
-Provides consistent logging across all modules.
+Centralized logging for the LCD Stats application.
+
+Every module logs through a child of the ``lcdstats`` logger. Nothing is
+configured until ``AppLogger.setup`` runs, so the level chosen on the command
+line always wins, whatever the import order.
 """
+
 import logging
+import logging.handlers
+import os
 import sys
-from typing import Optional
 from pathlib import Path
+
+ROOT_LOGGER_NAME = "lcdstats"
+CONSOLE_FORMAT = "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
+DATE_FORMAT = "%H:%M:%S"
+FILE_MAX_BYTES = 1_000_000
+FILE_BACKUP_COUNT = 3
 
 
 class ColoredFormatter(logging.Formatter):
-    """Custom formatter with color support for console output."""
-    
-    # ANSI color codes
+    """Formatter that colours the level name with ANSI codes."""
+
     COLORS = {
-        'DEBUG': '\033[36m',      # Cyan
-        'INFO': '\033[32m',       # Green
-        'WARNING': '\033[33m',    # Yellow
-        'ERROR': '\033[31m',      # Red
-        'CRITICAL': '\033[35m',   # Magenta
-        'RESET': '\033[0m'        # Reset
+        "DEBUG": "\033[36m",
+        "INFO": "\033[32m",
+        "WARNING": "\033[33m",
+        "ERROR": "\033[31m",
+        "CRITICAL": "\033[35m",
     }
-    
-    def format(self, record):
-        # Add color to level name
+    RESET = "\033[0m"
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format the record with a coloured level name."""
         levelname = record.levelname
-        if levelname in self.COLORS:
-            record.levelname = f"{self.COLORS[levelname]}{levelname}{self.COLORS['RESET']}"
-        
-        # Format the message
-        result = super().format(record)
-        
-        # Reset levelname for next use
-        record.levelname = levelname
-        
-        return result
+        color = self.COLORS.get(levelname)
+        if color:
+            record.levelname = f"{color}{levelname}{self.RESET}"
+        try:
+            return super().format(record)
+        finally:
+            record.levelname = levelname
+
+
+def _supports_color(stream) -> bool:
+    """Return True when the stream is an interactive terminal and colour is not disabled."""
+    if os.environ.get("NO_COLOR"):
+        return False
+    isatty = getattr(stream, "isatty", None)
+    return bool(isatty and isatty())
 
 
 class AppLogger:
-    """
-    Application logger with module-specific prefixes.
-    Provides consistent logging interface across the application.
-    """
-    
-    _loggers = {}
-    _initialized = False
-    _log_level = logging.INFO
-    
+    """Configures the application logging tree."""
+
+    _handlers: list[logging.Handler] = []
+
     @classmethod
-    def setup(cls, level: int = logging.INFO, log_file: Optional[str] = None):
+    def setup(cls, level: int = logging.INFO, log_file: str | None = None, stream=None) -> None:
         """
-        Initialize the logging system.
-        
+        Configure logging. Safe to call again: the previous handlers are replaced.
+
         Args:
-            level: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
-            log_file: Optional file path for logging to file
+            level: Logging level for the whole application.
+            log_file: Optional path of a rotating log file.
+            stream: Console stream, defaults to stdout.
         """
-        if cls._initialized:
-            return
-        
-        cls._log_level = level
-        
-        # Create logs directory if logging to file
+        root = logging.getLogger(ROOT_LOGGER_NAME)
+        for handler in cls._handlers:
+            root.removeHandler(handler)
+            handler.close()
+        cls._handlers = []
+
+        stream = stream if stream is not None else sys.stdout
+        console = logging.StreamHandler(stream)
+        if _supports_color(stream):
+            console.setFormatter(ColoredFormatter(CONSOLE_FORMAT, datefmt=DATE_FORMAT))
+        else:
+            console.setFormatter(logging.Formatter(CONSOLE_FORMAT, datefmt=DATE_FORMAT))
+        cls._handlers.append(console)
+
         if log_file:
-            log_path = Path(log_file)
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        cls._initialized = True
-    
-    @classmethod
-    def get_logger(cls, name: str) -> logging.Logger:
-        """
-        Get a logger for a specific module.
-        
-        Args:
-            name: Module name (e.g., 'DataGatherer', 'ESP32', 'Weather')
-            
-        Returns:
-            Configured logger instance
-        """
-        if not cls._initialized:
-            cls.setup()
-        
-        if name in cls._loggers:
-            return cls._loggers[name]
-        
-        # Create logger
-        logger = logging.getLogger(f"lcdstats.{name}")
-        logger.setLevel(cls._log_level)
-        logger.propagate = False
-        
-        # Avoid duplicate handlers
-        if not logger.handlers:
-            # Console handler with colors
-            console_handler = logging.StreamHandler(sys.stdout)
-            console_handler.setLevel(cls._log_level)
-            
-            # Format: [INFO] [DataGatherer] Message
-            formatter = ColoredFormatter(
-                fmt='[%(levelname)s] [%(name)s] %(message)s',
-                datefmt='%H:%M:%S'
+            path = Path(log_file)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = logging.handlers.RotatingFileHandler(
+                path, maxBytes=FILE_MAX_BYTES, backupCount=FILE_BACKUP_COUNT, encoding="utf-8"
             )
-            console_handler.setFormatter(formatter)
-            logger.addHandler(console_handler)
-        
-        cls._loggers[name] = logger
-        return logger
-    
+            file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [%(name)s] %(message)s"))
+            cls._handlers.append(file_handler)
+
+        for handler in cls._handlers:
+            root.addHandler(handler)
+        root.setLevel(level)
+        root.propagate = False
+
     @classmethod
-    def set_level(cls, level: int):
-        """
-        Change logging level for all loggers.
-        
-        Args:
-            level: New logging level
-        """
-        cls._log_level = level
-        for logger in cls._loggers.values():
-            logger.setLevel(level)
-            for handler in logger.handlers:
-                handler.setLevel(level)
+    def set_level(cls, level: int) -> None:
+        """Change the level of the whole application."""
+        logging.getLogger(ROOT_LOGGER_NAME).setLevel(level)
 
 
-# Convenience function for quick logger access
 def get_logger(module_name: str) -> logging.Logger:
     """
     Get a logger for the specified module.
-    
+
     Usage:
         from logger import get_logger
         logger = get_logger('DataGatherer')
-        logger.info("Started data collection")
-    
-    Args:
-        module_name: Name of the module (will be shown in logs)
-        
-    Returns:
-        Logger instance
     """
-    return AppLogger.get_logger(module_name)
+    return logging.getLogger(f"{ROOT_LOGGER_NAME}.{module_name}")

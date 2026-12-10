@@ -11,6 +11,7 @@ build/
 # Virtual environments
 stats_env/
 venv/
+.venv/
 env/
 ENV/
 
@@ -29,8 +30,13 @@ Thumbs.db
 .git/
 .gitignore
 
-# Tests
+# Tests and tool caches
 tests/
+.pytest_cache/
+.ruff_cache/
+
+# Local agent configuration
+.claude/
 
 # Documentation
 *.md
@@ -49,3 +55,4 @@ Dockerfile
 .atl/
 docs/
 docker-compose.pi.yml
+docker-compose.spi.yml

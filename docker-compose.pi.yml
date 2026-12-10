@@ -1,12 +1,20 @@
 # Raspberry Pi override: real host metrics and Docker container stats.
 # Usage: docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
+#
+# With host networking the container already reads the host CPU, memory,
+# uptime and thermal values through /proc and /sys, so it needs no privileges.
+# The Docker socket is the exception: access to it is equivalent to root on the
+# host. Put a read-only socket proxy in front of it if that matters to you.
 services:
   lcdstats:
-    privileged: true
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /sys:/sys:ro
-      - /proc:/proc:ro
-      - /etc/os-release:/etc/os-release:ro
     environment:
-      IS_RASPBERRY: "true"
+      LCDSTATS_DEMO: "false"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    # The image runs as an unprivileged user; this grants it the host docker group.
+    # Check yours with: getent group docker
+    group_add:
+      - "${DOCKER_GID:-999}"
+    # With DISPLAY_MODE=raspberry (SPI display wired to the Pi) also add docker-compose.spi.yml,
+    # which passes /dev/spidev0.0 and /dev/gpiochip0 and joins the spi and gpio groups through
+    # SPI_GID and GPIO_GID. It is a separate file so the ESP32 setup does not need SPI enabled.

@@ -1,61 +1,73 @@
 """
 Fake display device for development/testing on non-Raspberry Pi systems.
 """
-import tkinter as tk
-from PIL import ImageTk, Image
 
+import tkinter as tk
+
+from PIL import Image, ImageTk
+
+from config.config import DisplayConfig
 from devices.device import Device
-from config.config import display as display_config
 from logger import get_logger
 
-logger = get_logger('FakeDisplay')
+logger = get_logger("FakeDisplay")
 
 
 class FakeDisplay(Device):
     """Simulated display using Tkinter for development."""
 
-    def __init__(self, width: int, height: int, root: tk.Tk, on_close=None):
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        root: tk.Tk,
+        on_close=None,
+        display_config: DisplayConfig | None = None,
+    ):
+        """Create the canvas inside ``root``. ``on_close`` runs when the window is closed."""
         super().__init__(width, height)
         self.root = root
         self.closed = False
         self.on_close = on_close
+        self._config = display_config or DisplayConfig()
+        scale = self._config.SCALE_FACTOR
+        self._scaled_size = (width * scale, height * scale)
 
         self.root.title("Fake LCD Display")
-
         self.root.protocol("WM_DELETE_WINDOW", self._handle_window_close)
 
-        # Create a canvas with scaled size for better visibility
         self.canvas = tk.Canvas(
             self.root,
-            width=width * display_config.SCALE_FACTOR,
-            height=height * display_config.SCALE_FACTOR,
-            bg=display_config.BACKGROUND_COLOR,
-            highlightthickness=0
+            width=self._scaled_size[0],
+            height=self._scaled_size[1],
+            bg=self._config.BACKGROUND_COLOR,
+            highlightthickness=0,
         )
         self.canvas.pack()
-        self.tk_image = None
-        self.alpha_bg = Image.new("RGBA", (width, height), (0, 0, 0, 0))
 
-        logger.info(f"FakeDisplay initialized: {width}x{height} (scale {display_config.SCALE_FACTOR}x)")
+        # The photo image and the canvas item are created once and updated in place
+        self.tk_image: ImageTk.PhotoImage | None = None
+        self._canvas_item: int | None = None
+        self._last_frame: bytes | None = None
+
+        logger.info(f"FakeDisplay initialized: {width}x{height} (scale {scale}x)")
 
     def _handle_window_close(self):
         """Handle window close event (X button)."""
         logger.info("Window close requested by user")
         self.closed = True
 
-        # Call the on_close callback if it exists
         if self.on_close:
             self.on_close()
 
-        # Destroy the window
         try:
-            self.root.quit()  # Exit the mainloop
-            self.root.destroy()  # Destroy the window
-        except Exception as e:
-            logger.error(f"Error closing window: {e}")
+            self.root.quit()
+            self.root.destroy()
+        except Exception as error:
+            logger.error(f"Error closing window: {error}")
 
     def display(self, image: Image.Image):
-        """Display the given PIL image on the canvas."""
+        """Display the given PIL image on the canvas. A frame identical to the last is skipped."""
         if self.closed:
             return
 
@@ -65,53 +77,47 @@ class FakeDisplay(Device):
                 logger.warning("Tkinter window no longer exists")
                 return
         except tk.TclError:
-            # The window no longer exists, not an error
             self.closed = True
             return
 
         try:
-            if image.mode != 'RGBA':
-                image = image.convert('RGBA')
+            if image.mode == "RGBA":
+                background = Image.new("RGBA", image.size, (0, 0, 0, 255))
+                image = Image.alpha_composite(background, image)
+            rgb_image = image.convert("RGB")
 
-            composite = Image.alpha_composite(self.alpha_bg, image)
-            rgb_image = composite.convert("RGB")
+            frame = rgb_image.tobytes()
+            if frame == self._last_frame:
+                return
+            self._last_frame = frame
 
-            scaled_image = rgb_image.resize(
-                (self.width * display_config.SCALE_FACTOR,
-                 self.height * display_config.SCALE_FACTOR),
-                Image.NEAREST
-            )
-
-            self.tk_image = ImageTk.PhotoImage(scaled_image)
-            self.canvas.create_image(
-                (self.width * display_config.SCALE_FACTOR) // 2,
-                (self.height * display_config.SCALE_FACTOR) // 2,
-                anchor=tk.CENTER,
-                image=self.tk_image
-            )
+            scaled = rgb_image.resize(self._scaled_size, Image.Resampling.NEAREST)
+            if self.tk_image is None:
+                self.tk_image = ImageTk.PhotoImage(scaled)
+                self._canvas_item = self.canvas.create_image(
+                    self._scaled_size[0] // 2,
+                    self._scaled_size[1] // 2,
+                    anchor=tk.CENTER,
+                    image=self.tk_image,
+                )
+            else:
+                self.tk_image.paste(scaled)
         except tk.TclError:
-            # The window was closed during the operation
             self.closed = True
 
     def clear(self):
         """Clear the display by filling it with black."""
         if not self.closed:
-            try:
-                clear_color = display_config.CLEAR_COLOR + (0,)
-                self.display(Image.new('RGBA', (self.width, self.height), clear_color))
-                logger.debug("Display cleared")
-            except tk.TclError:
-                self.closed = True
+            self.display(Image.new("RGB", (self.width, self.height), self._config.CLEAR_COLOR))
+            logger.debug("Display cleared")
 
     def update(self) -> None:
-        """Update the Tkinter event loop."""
+        """Process pending Tkinter events. This is the only place the event loop is pumped."""
         if self.closed:
             return
         try:
-            self.root.update_idletasks()
             self.root.update()
         except tk.TclError:
-            # Window closed, not an error
             self.closed = True
 
     def close(self):
@@ -122,8 +128,8 @@ class FakeDisplay(Device):
             try:
                 self.root.quit()
                 self.root.destroy()
-            except Exception as e:
-                logger.debug(f"Window already closed: {e}")
+            except Exception as error:
+                logger.debug(f"Window already closed: {error}")
 
     def is_closed(self) -> bool:
         """Check if the display has been closed."""

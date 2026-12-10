@@ -1,6 +1,6 @@
 # Raspberry Pi System Monitor LCD Panel
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square)](https://www.python.org/) [![C++](https://img.shields.io/badge/C%2B%2B-17-blue?style=flat-square)](https://isocpp.org/) [![Arduino](https://img.shields.io/badge/Arduino-IDE-orange?style=flat-square)](https://www.arduino.cc/) [![Docker](https://img.shields.io/badge/Docker-Ready-blue?style=flat-square)](https://www.docker.com/) [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square)](https://www.python.org/) [![C++](https://img.shields.io/badge/C%2B%2B-17-blue?style=flat-square)](https://isocpp.org/) [![Arduino](https://img.shields.io/badge/Arduino-IDE-orange?style=flat-square)](https://www.arduino.cc/) [![Docker](https://img.shields.io/badge/Docker-Ready-blue?style=flat-square)](https://www.docker.com/) [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 A multi-mode system monitor for Raspberry Pi with support for:
 - **Direct LCD display** (ILI9163 via SPI)
@@ -116,7 +116,7 @@ lcdstats/
 ├── logger.py                     # Advanced logging system with colors
 ├── resource_manager.py           # Singleton for shared resources
 ├── weather_data.py               # Weather API data mappings
-├── data_gatherer.py              # System metrics collection with caching
+├── providers/                    # Metrics, weather and Docker data providers (real and demo)
 ├── input_handler.py              # Unified input (GPIO + keyboard)
 ├── screen_manager.py             # Screen state and navigation management
 ├── stats.py                      # Main application entry point
@@ -171,26 +171,22 @@ Unified input supporting GPIO buttons with debouncing, keyboard simulation (spac
 
 ### Raspberry Pi (Native LCD Mode)
 ```bash
-# Core dependencies
-Pillow==10.3.0          # Image processing
-numpy==1.26.4           # Array operations
-python-periphery==2.4.1 # GPIO control
-spidev==3.6             # SPI communication
-
-# Optional dependencies
-requests==2.31.0        # Weather API (Screen 2)
-docker==7.0.0           # Docker monitoring (Screen 3)
+# Python 3.11 or newer. Versions are pinned as ranges in requirements.txt
+Pillow                  # Image processing
+numpy                   # RGB565 packing
+python-periphery        # GPIO control
+spidev                  # SPI communication
+requests                # Weather API (Screen 2) and public IP lookup
+docker                  # Docker monitoring (Screen 3), 7.1 or newer
 ```
 
 ### Windows (Development/Simulation)
 ```bash
-# Core dependencies
-Pillow==10.3.0          # Image processing
-numpy==1.26.4           # Array operations
-
-# Optional dependencies
-requests==2.31.0        # Weather API (Screen 2)
-docker==7.0.0           # Docker monitoring (Screen 3)
+# Python 3.11 or newer. Versions are pinned as ranges in requirements-windows.txt
+Pillow                  # Image processing
+numpy                   # RGB565 packing
+requests                # Weather API (Screen 2) and public IP lookup
+docker                  # Docker monitoring (Screen 3), 7.1 or newer
 ```
 
 **Note**: `tkinter` is included with Python on Windows, no separate installation needed.
@@ -254,8 +250,8 @@ Enable debug logging with: `python stats.py --debug`
 | GND               | Pin 6        | Ground         | Common ground       |
 | SCL               | Pin 23       | GPIO 11 (SCLK) | SPI Clock           |
 | SDA               | Pin 19       | GPIO 10 (MOSI) | SPI Data            |
-| RES (Reset)       | Pin 22       | GPIO 25        | Display Reset       |
-| DC (Data/Command) | Pin 18       | GPIO 24        | Data/Command Select |
+| RES (Reset)       | Pin 18       | GPIO 24        | Display Reset       |
+| DC (Data/Command) | Pin 22       | GPIO 25        | Data/Command Select |
 | CS                | Pin 29       | GPIO 5         | Chip Select         |
 | LED               | Pin 17       | 3.3V Power     | Backlight Power     |
 | Button Signal     | Pin 12       | GPIO 18        | Button input        |
@@ -306,16 +302,19 @@ pip install -r requirements.txt
 
 **Important Note on Docker Mode:**
 
-When running in Docker, the app **cannot access real system metrics** (CPU temp, memory usage, etc.) because it's isolated in a container. Docker mode is primarily useful for:
+The base `docker-compose.yml` runs with simulated data. Add `docker-compose.pi.yml` on a Raspberry Pi to get real host metrics (CPU, memory, temperature) and Docker container stats. Docker mode is primarily useful for:
 - **ESP32 WiFi display**: Stream to remote display (works perfectly)
 - **Development/Testing**: Simulated data for UI testing
 - **Portability**: Easy deployment without system dependencies
 
-For **native LCD with real metrics**, use native installation (Option 1).
+The image build needs BuildKit, which is the default builder in Docker 23 and newer, and the Compose v2 plugin (`docker compose`, not `docker-compose`).
 
 ```bash
-# Quick start with docker-compose
-docker-compose up -d
+# Quick start with real metrics on a Raspberry Pi
+docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
+
+# Simulated data
+docker compose up -d
 
 # Or build and run manually
 docker build -t lcdstats .
@@ -328,8 +327,10 @@ docker run -d \
 ```
 
 **Docker environment variables:**
-- `DISPLAY_MODE`: `window` (default), `esp32`, or `raspberry`
-- `ESP32_HOST`: IP address of ESP32 (required for `esp32` mode)
+- `DISPLAY_MODE`: `esp32` (default) or `raspberry`
+- `ESP32_HOST`: IP address of ESP32 (required for `esp32` mode, ignored by the others), set it in a local `.env` file
+- `GPIO_CHIP`: GPIO device used by the SPI display, `/dev/gpiochip0` by default (`/dev/gpiochip4` on older Pi 5 kernels)
+- `SPI_GID` and `GPIO_GID`: host group IDs of `spi` and `gpio` (`getent group spi gpio`), required by `docker-compose.spi.yml`, which runs the SPI display (`DISPLAY_MODE=raspberry`) from the container without privileges: `docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d`
 
 ### Option 3: Windows Simulation Setup
 
@@ -423,14 +424,14 @@ python stats.py --display esp32 --esp32-host <esp32-ip>
 
 ### Docker Mode (ESP32 WiFi)
 ```bash
-# Edit docker-compose.yml with your ESP32 IP, then:
-docker-compose up -d
+# Put ESP32_HOST=<esp32-ip> in a .env file next to docker-compose.yml, then:
+docker compose up -d
 
 # View logs with color coding
-docker-compose logs -f
+docker compose logs -f
 
 # Stop
-docker-compose down
+docker compose down
 ```
 
 ### Windows Simulation Mode
@@ -485,9 +486,10 @@ Protocol features:
 ## Testing
 
 ```bash
-python -m lcdstats.tests.test_suite           # Interactive menu
-python -m lcdstats.tests.test_suite all       # Run all tests
-python -m lcdstats.tests.test_suite image     # Run specific test
+python -m pytest                              # Automated tests (no hardware needed)
+python -m tools.hardware_demo                 # Hardware demos, interactive menu (Raspberry Pi)
+python -m tools.hardware_demo all             # Run every hardware demo
+python -m tools.hardware_demo image           # Run one hardware demo
 ```
 
 The project follows professional software engineering practices with centralized logging, type-safe configuration, graceful error handling, and modular architecture for easy extensibility.
@@ -540,9 +542,9 @@ The project follows professional software engineering practices with centralized
 - Check logs: `docker logs lcdstats`
 - Common issues:
   - ESP32 not reachable: verify with `ping <esp32-ip>`
-  - Wrong ESP32_HOST in docker-compose.yml
+  - Wrong ESP32_HOST in the `.env` file
   - ESP32 not powered on or firmware not uploaded
-- Try rebuilding: `docker-compose down && docker-compose build --no-cache && docker-compose up`
+- Try rebuilding: `docker compose down && docker compose build --no-cache && docker compose up`
 
 ### Docker Mode Issues
 
@@ -550,15 +552,13 @@ The project follows professional software engineering practices with centralized
 **Solution**:
 - Verify `network_mode: host` is set in docker-compose.yml
 - Test connectivity from host: `ping <esp32-ip>` should work
-- Check ESP32_HOST environment variable matches actual ESP32 IP
+- Check that ESP32_HOST in the `.env` file matches the actual ESP32 IP
 - Ensure ESP32 is on same network as Raspberry Pi
 
 **Problem**: System metrics show weird/simulated data  
 **Solution**:
-- Verify `IS_RASPBERRY: "true"` in docker-compose.yml
-- Check that privileged mode is enabled
-- Verify volumes are mounted: `/sys:/sys:ro` and `/proc:/proc:ro`
-- Rebuild container: `docker-compose build --no-cache`
+- Verify `LCDSTATS_DEMO: "false"` is set, which docker-compose.pi.yml does (`-f docker-compose.yml -f docker-compose.pi.yml`)
+- Rebuild container: `docker compose build --no-cache`
 
 ### Native LCD Issues
 
