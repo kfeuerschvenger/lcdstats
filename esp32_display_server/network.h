@@ -67,7 +67,8 @@ public:
 
   // Callback for a fully received frame. ``buffer`` is the buffer given to setFrameBuffer.
   void (*onDisplayData)(uint16_t* buffer, const char* screenId);
-  // Callback for a frame that did not arrive in full: the frame buffer holds part of it
+  // Callback for a frame that did not arrive in full after at least one byte was written:
+  // the frame buffer holds part of it
   void (*onFrameAborted)();
   void (*onConnectionChange)(bool connected);
 
@@ -76,7 +77,7 @@ private:
   void applyStaticIPConfig();
   bool handleClient();
   bool readJsonHeader(DynamicJsonDocument& doc);
-  bool readBinaryPayload(uint8_t* buffer, uint32_t length);
+  bool readBinaryPayload(uint8_t* buffer, uint32_t length, uint32_t& bytesRead);
 };
 
 #endif

@@ -280,7 +280,7 @@ void NetworkManager::sendHandshake() {
   doc["height"] = SCREEN_HEIGHT;
   doc["format"] = "RGB565";
   doc["endianness"] = "little";
-  doc["protocol"] = PROTOCOL_VERSION;
+  doc["protocol"] = FW_PROTOCOL_VERSION;
 
   String output;
   serializeJson(doc, output);
@@ -345,10 +345,11 @@ bool NetworkManager::readJsonHeader(DynamicJsonDocument& doc) {
   return true;
 }
 
-bool NetworkManager::readBinaryPayload(uint8_t* buffer, uint32_t length) {
+// ``bytesRead`` reports how many bytes were written into ``buffer``, also when the read fails
+bool NetworkManager::readBinaryPayload(uint8_t* buffer, uint32_t length, uint32_t& bytesRead) {
+  bytesRead = 0;
   if (!client) return false;
-  
-  uint32_t bytesRead = 0;
+
   unsigned long startTime = millis();
   const unsigned long PAYLOAD_TIMEOUT = 5000;  // 5 second timeout
   
@@ -394,37 +395,46 @@ bool NetworkManager::handleClient() {
   if (strcmp(command, "DISPLAY") == 0) {
     uint32_t length = doc["length"];
     const char* screenId = doc["screen_id"];
-    
-    if (length != EXPECTED_PAYLOAD_SIZE) {
-      sendResponse("error", CODE_BAD_FORMAT, "Invalid payload length");
-      return false;
-    }
-    
-    if (!screenId) {
-      sendResponse("error", CODE_BAD_FORMAT, "Missing screen_id");
-      return false;
-    }
-    
-    if (!frameBuffer) {
-      sendResponse("error", CODE_INTERNAL_ERROR, "No frame buffer");
-      return false;
-    }
 
     // A client that announces protocol 2 sends the payload right behind the header and does not
     // wait for "ready". An older client omits the field and still gets the reply.
     int clientProtocol = doc["protocol"] | 1;
-    if (clientProtocol < 2) {
+    bool payloadFollows = clientProtocol >= 2;
+
+    // On a header error the payload of a protocol 2 client is already on the wire. It cannot be
+    // told apart from the JSON lines that follow, so the connection is closed after the error.
+    const char* headerError = nullptr;
+    int headerCode = CODE_BAD_FORMAT;
+    if (length != EXPECTED_PAYLOAD_SIZE) {
+      headerError = "Invalid payload length";
+    } else if (!screenId) {
+      headerError = "Missing screen_id";
+    } else if (!frameBuffer) {
+      headerError = "No frame buffer";
+      headerCode = CODE_INTERNAL_ERROR;
+    }
+    if (headerError) {
+      sendResponse("error", headerCode, headerError);
+      if (payloadFollows) {
+        handleClientDisconnect();
+      }
+      return false;
+    }
+
+    if (!payloadFollows) {
       sendResponse("ready", CODE_OK, "Waiting for payload");
     }
 
     // Read the payload straight into the display buffer: the wire format is RGB565, little
     // endian, which is the native order of the ESP32, so no copy or conversion is needed.
     // screenId points into doc, which stays alive until this function returns.
-    bool success = readBinaryPayload((uint8_t*)frameBuffer, length);
+    uint32_t bytesReceived = 0;
+    bool success = readBinaryPayload((uint8_t*)frameBuffer, length, bytesReceived);
 
     if (!success) {
-      // The buffer now holds part of a frame: keep it off the panel until a whole one arrives
-      if (onFrameAborted) {
+      // Once a byte has been written the buffer holds part of a frame: keep it off the panel
+      // until a whole one arrives. An abort before the first byte leaves the last frame intact.
+      if (bytesReceived > 0 && onFrameAborted) {
         onFrameAborted();
       }
       sendResponse("error", CODE_FRAGMENT_MISSING, "Incomplete payload");
