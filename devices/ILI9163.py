@@ -55,6 +55,9 @@ CMD_RAMWR = 0x2C
 CMD_INVOFF = 0x20
 CMD_DISPON = 0x29
 
+# Largest window offset accepted, the same bound the PANEL_*_OFFSET settings use
+MAX_OFFSET = 64
+
 # MADCTL values for each rotation (including BGR bit):
 # 0 is BGR, 90 is MX | MV | BGR, 180 is MY | MX | BGR and 270 is MY | MV | BGR
 ROTATION_MADCTL = {
@@ -63,6 +66,17 @@ ROTATION_MADCTL = {
     180: 0xC8,
     270: 0x68,
 }
+
+
+def _validate_offset(name: str, value: object) -> int:
+    """Return ``value`` as an int if it is a whole number from 0 to MAX_OFFSET, else raise ValueError."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    if not 0 <= value <= MAX_OFFSET:
+        raise ValueError(f"{name} must be between 0 and {MAX_OFFSET}, got {value!r}")
+    return int(value)
 
 
 def _now() -> float:
@@ -106,10 +120,8 @@ class ILI9163(Device):
         """
         super().__init__(width, height)
 
-        if column_offset < 0 or row_offset < 0:
-            raise ValueError("Window offsets cannot be negative")
-        self.column_offset = int(column_offset)
-        self.row_offset = int(row_offset)
+        self.column_offset = _validate_offset("column_offset", column_offset)
+        self.row_offset = _validate_offset("row_offset", row_offset)
 
         self.rotation = int(rotation) % 360
         if self.rotation not in ROTATION_MADCTL:

@@ -44,7 +44,7 @@ class HardwareConfig:
     SCREEN_WIDTH: int = 128
     SCREEN_HEIGHT: int = 128
     SCREEN_ROTATE: int = 0
-    # Added to every CASET and RASET address, panel specific. 0 and 0 is the original behaviour
+    # Added to every CASET and PASET address, panel specific. 0 and 0 is the original behaviour
     COLUMN_OFFSET: int = 0
     ROW_OFFSET: int = 0
 
