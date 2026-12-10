@@ -11,11 +11,17 @@
 # between Raspberry Pi OS images, so they have no default: look them up on the Pi with
 #   getent group spi gpio
 # and set SPI_GID and GPIO_GID in the shell or in .env.
+#
+# The header GPIO chip is /dev/gpiochip0 on most boards. On older Pi 5 kernels it is
+# /dev/gpiochip4: check with `ls -l /dev/gpiochip*` and set GPIO_CHIP (for example
+# GPIO_CHIP=/dev/gpiochip4) in the shell or in .env. The same value is passed to the application.
 services:
   lcdstats:
+    environment:
+      GPIO_CHIP: ${GPIO_CHIP:-/dev/gpiochip0}
     devices:
+      - ${GPIO_CHIP:-/dev/gpiochip0}
       - /dev/spidev0.0
-      - /dev/gpiochip0
     group_add:
       - "${SPI_GID:?Set SPI_GID to the host spi group ID (getent group spi)}"
       - "${GPIO_GID:?Set GPIO_GID to the host gpio group ID (getent group gpio)}"

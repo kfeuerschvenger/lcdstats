@@ -45,6 +45,7 @@ def open_display():
         width=hardware.SCREEN_WIDTH,
         height=hardware.SCREEN_HEIGHT,
         rotation=hardware.SCREEN_ROTATE,
+        gpio_chip=hardware.GPIO_CHIP,
     )
 
 

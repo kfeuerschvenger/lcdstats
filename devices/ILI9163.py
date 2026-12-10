@@ -16,8 +16,8 @@ from utils.rgb565 import pack_rgb565, rgb565_to_bytes
 
 logger = get_logger("ILI9163")
 
-# GPIO chip path
-GPIO_CHIP_PATH = "/dev/gpiochip0"
+# GPIO chip path used when the caller does not pass one
+DEFAULT_GPIO_CHIP = "/dev/gpiochip0"
 
 # Default display dimensions
 DEFAULT_WIDTH = 128
@@ -82,6 +82,7 @@ class ILI9163(Device):
         width: int = DEFAULT_WIDTH,
         height: int = DEFAULT_HEIGHT,
         rotation: int = 180,
+        gpio_chip: str = DEFAULT_GPIO_CHIP,
     ):
         """
         Initialize the display and SPI connection.
@@ -95,6 +96,7 @@ class ILI9163(Device):
             width (int): Display width in pixels.
             height (int): Display height in pixels.
             rotation (int): Display rotation in degrees (0, 90, 180, 270).
+            gpio_chip (str): GPIO character device that carries the header pins.
         """
         super().__init__(width, height)
 
@@ -121,9 +123,9 @@ class ILI9163(Device):
         self._retry_at = 0.0
 
         try:
-            self.dc = GPIO(GPIO_CHIP_PATH, dc_pin, "out")
-            self.rst = GPIO(GPIO_CHIP_PATH, rst_pin, "out")
-            self.cs = GPIO(GPIO_CHIP_PATH, cs_pin, "out")
+            self.dc = GPIO(gpio_chip, dc_pin, "out")
+            self.rst = GPIO(gpio_chip, rst_pin, "out")
+            self.cs = GPIO(gpio_chip, cs_pin, "out")
             logger.debug("GPIO pins initialized successfully")
 
             self._setup_spi(spi_bus, spi_device)

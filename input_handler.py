@@ -14,8 +14,6 @@ from logger import get_logger
 
 logger = get_logger("InputHandler")
 
-GPIO_CHIP_PATH = "/dev/gpiochip0"
-
 
 class InputHandler:
     """Handles button input for both GPIO and keyboard."""
@@ -63,7 +61,7 @@ class InputHandler:
         try:
             from periphery import GPIO
 
-            self._gpio = GPIO(GPIO_CHIP_PATH, self._hardware.BUTTON_PIN, "in", bias="pull_up")
+            self._gpio = GPIO(self._hardware.GPIO_CHIP, self._hardware.BUTTON_PIN, "in", bias="pull_up")
             self._reader = lambda: not self._gpio.read()
             logger.info(f"GPIO initialized (pin {self._hardware.BUTTON_PIN})")
         except ImportError:
