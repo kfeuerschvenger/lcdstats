@@ -279,4 +279,5 @@ class TestBaseCacheKey:
 
         screen = Still(context)
         assert screen.cache_key() is not None
-        assert screen.cache_key() == screen.cache_key()
+        first = screen.cache_key()
+        assert first == screen.cache_key()

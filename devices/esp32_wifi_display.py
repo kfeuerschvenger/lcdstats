@@ -697,7 +697,8 @@ class ESP32WiFiDisplay(Device):
             self._connection_lost(conn)
 
         deadline = time.monotonic() + CLOSE_JOIN_SECONDS
-        for thread in list(self._threads):
+        threads = tuple(self._threads)
+        for thread in threads:
             if thread is not threading.current_thread():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
         logger.info("ESP32 WiFi Display closed")
