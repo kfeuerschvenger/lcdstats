@@ -23,8 +23,14 @@ private:
   // Connection health tracking
   unsigned long lastClientCheck;
   int consecutiveErrors;
-  
+
+  // Wi-Fi link tracking, used to recreate the server after a reconnect
+  bool wifiWasUp;
+  unsigned long lastReconnectAttempt;
+
   void handleClientDisconnect();
+  void startServer();
+  void stopServer();
 
 public:
   NetworkManager();

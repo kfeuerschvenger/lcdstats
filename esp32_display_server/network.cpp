@@ -13,15 +13,28 @@ NetworkManager::NetworkManager() {
   lastScreenId = "";
   lastClientCheck = 0;
   consecutiveErrors = 0;
+  wifiWasUp = false;
+  lastReconnectAttempt = 0;
 }
 
 NetworkManager::~NetworkManager() {
   disconnect();
-  if (server) {
-    server->end();
-    delete server;
-    server = nullptr;
-  }
+  stopServer();
+}
+
+void NetworkManager::startServer() {
+  if (server) return;
+  server = new WiFiServer(SERVER_PORT);
+  server->begin();
+  server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
+  Serial.println("Server started on port " + String(SERVER_PORT));
+}
+
+void NetworkManager::stopServer() {
+  if (!server) return;
+  server->end();
+  delete server;
+  server = nullptr;
 }
 
 void NetworkManager::setupWiFi() {
@@ -66,23 +79,39 @@ void NetworkManager::setupWiFi() {
 void NetworkManager::begin() {
   setupWiFi();
   
-  if (WiFi.status() == WL_CONNECTED) {
-    server = new WiFiServer(SERVER_PORT);
-    server->begin();
-    server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
-    Serial.println("Server started on port " + String(SERVER_PORT));
+  wifiWasUp = (WiFi.status() == WL_CONNECTED);
+  if (wifiWasUp) {
+    startServer();
   }
 }
 
 void NetworkManager::update() {
-  // Check WiFi connection
+  unsigned long now = millis();
+
+  // Wi-Fi link down: drop the client and the server, then retry without blocking
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi disconnected, attempting reconnect...");
-    setupWiFi();
+    if (wifiWasUp) {
+      Serial.println("WiFi disconnected, waiting for reconnect...");
+      wifiWasUp = false;
+      handleClientDisconnect();
+      stopServer();
+    }
+    if (now - lastReconnectAttempt >= WIFI_RECONNECT_INTERVAL) {
+      lastReconnectAttempt = now;
+      Serial.println("Retrying WiFi connection...");
+      WiFi.reconnect();
+    }
     return;
   }
-  
-  unsigned long now = millis();
+
+  // Wi-Fi link (re)established: refresh the address and create the server
+  if (!wifiWasUp) {
+    wifiWasUp = true;
+    localIP = WiFi.localIP().toString();
+    Serial.println("WiFi reconnected, IP Address: " + localIP);
+  }
+  startServer();
+  if (!server) return;
   
   // Periodic client health check (every 5 seconds)
   if (client && (now - lastClientCheck > 5000)) {
