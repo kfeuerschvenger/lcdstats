@@ -20,7 +20,7 @@ logger = get_logger("Bootstrap")
 
 
 @dataclass
-class Providers(object):
+class Providers:
     """The three data sources the screens read."""
 
     metrics: MetricsProvider

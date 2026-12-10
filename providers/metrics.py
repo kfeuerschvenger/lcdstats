@@ -163,7 +163,7 @@ def _read(path: Path) -> str | None:
 # =============================================================================
 
 
-class RealMetricsProvider(object):
+class RealMetricsProvider:
     """
     Samples the host in a background thread and publishes immutable snapshots.
 

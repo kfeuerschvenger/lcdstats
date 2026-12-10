@@ -56,7 +56,7 @@ ICON_CODES: dict[str, str] = {
 }
 
 
-class ResourceManager(object):
+class ResourceManager:
     """Loads and caches fonts, and maps icon names to characters."""
 
     def __init__(self, fonts: FontConfig) -> None:

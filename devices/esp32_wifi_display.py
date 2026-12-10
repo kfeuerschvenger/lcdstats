@@ -98,7 +98,7 @@ def _receive_more(sock: socket.socket, buffer: bytearray, deadline: float) -> bo
 
 
 @dataclass(eq=False)
-class _Connection(object):
+class _Connection:
     """One live connection. Identity, not equality, tells connections apart."""
 
     sock: socket.socket

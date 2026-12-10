@@ -52,7 +52,7 @@ def _supports_color(stream: TextIO) -> bool:
     return bool(isatty and isatty())
 
 
-class AppLogger(object):
+class AppLogger:
     """Configures the application logging tree."""
 
     _handlers: list[logging.Handler] = []

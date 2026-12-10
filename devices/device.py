@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 from PIL import Image
 
 
-class Device(object):
+class Device:
     """Base class for display devices."""
 
     def __init__(self, width: int, height: int) -> None:

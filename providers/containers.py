@@ -58,7 +58,7 @@ def connect_docker() -> "DockerClient":
     return client
 
 
-class RealContainerProvider(object):
+class RealContainerProvider:
     """
     Lists containers in the background and reconnects after a failure.
 

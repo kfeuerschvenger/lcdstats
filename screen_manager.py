@@ -16,7 +16,7 @@ from views.screen import Screen
 logger = get_logger("ScreenManager")
 
 
-class ScreenManager(object):
+class ScreenManager:
     """Manages screen switching and rendering."""
 
     def __init__(

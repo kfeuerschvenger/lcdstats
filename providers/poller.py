@@ -14,7 +14,7 @@ MIN_DELAY = 0.01
 MAX_DELAY = 86400.0
 
 
-class Poller(object):
+class Poller:
     """
     Runs ``step`` on a daemon thread. ``step`` returns the delay in seconds before its next run.
 

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 logger = get_logger("InputHandler")
 
 
-class InputHandler(object):
+class InputHandler:
     """Handles button input for both GPIO and keyboard."""
 
     def __init__(

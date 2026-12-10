@@ -78,7 +78,7 @@ def parse_weather(payload: object) -> WeatherData:
     )
 
 
-class RealWeatherProvider(object):
+class RealWeatherProvider:
     """
     Fetches weather in the background. The last good observation survives failures.
 

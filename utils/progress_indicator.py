@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 from config.config import VisualConfig
 
 
-class ProgressIndicator(object):
+class ProgressIndicator:
     """Draws a circular progress indicator with a glow effect and dynamic border color."""
 
     _MIN_DRAW_TIME = 0.2

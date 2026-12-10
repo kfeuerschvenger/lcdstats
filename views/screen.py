@@ -20,7 +20,7 @@ def local_now() -> datetime:
 
 
 @dataclass(frozen=True)
-class ScreenContext(object):
+class ScreenContext:
     """
     Everything a screen needs that is not data: configuration, resources and time.
 
@@ -39,7 +39,7 @@ class ScreenContext(object):
         return cls(config=config, resources=ResourceManager(config.fonts), **overrides)
 
 
-class Screen(object):
+class Screen:
     """Base class for screens in the application."""
 
     def __init__(self, context: ScreenContext) -> None:

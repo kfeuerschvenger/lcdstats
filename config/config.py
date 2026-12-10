@@ -34,7 +34,7 @@ _Number = TypeVar("_Number", int, float)
 
 
 @dataclass(frozen=True)
-class HardwareConfig(object):
+class HardwareConfig:
     """Pins and panel geometry for the Raspberry Pi display (BCM numbering)."""
 
     # The header chip, /dev/gpiochip4 on older Pi 5 kernels
@@ -53,7 +53,7 @@ class HardwareConfig(object):
 
 
 @dataclass(frozen=True)
-class AppConfig(object):
+class AppConfig:
     """Application behavior."""
 
     FPS: int = 30
@@ -68,7 +68,7 @@ class AppConfig(object):
 
 
 @dataclass(frozen=True)
-class APIConfig(object):
+class APIConfig:
     """External API settings. The key never appears in repr output or logs."""
 
     WEATHER_API_URL: str = "https://api.weatherapi.com/v1/current.json"
@@ -99,7 +99,7 @@ class APIConfig(object):
 
 
 @dataclass(frozen=True)
-class DockerConfig(object):
+class DockerConfig:
     """Docker monitoring."""
 
     # Seconds
@@ -110,7 +110,7 @@ class DockerConfig(object):
 
 
 @dataclass(frozen=True)
-class DisplayConfig(object):
+class DisplayConfig:
     """Tkinter window and ESP32 settings."""
 
     # 1 = real size, 2 = double size
@@ -124,7 +124,7 @@ class DisplayConfig(object):
 
 
 @dataclass(frozen=True)
-class VisualConfig(object):
+class VisualConfig:
     """Visual styling."""
 
     DEFAULT_COLOR: Color4 = (255, 255, 255, 255)
@@ -148,7 +148,7 @@ class VisualConfig(object):
 
 
 @dataclass(frozen=True)
-class FontConfig(object):
+class FontConfig:
     """Font paths and sizes."""
 
     MAIN_FONT_PATH: str = str(PROJECT_ROOT / "fonts" / "PixelOperator.ttf")
@@ -162,7 +162,7 @@ class FontConfig(object):
 
 
 @dataclass(frozen=True)
-class RuntimeConfig(object):
+class RuntimeConfig:
     """How the process runs: where it draws and whether its data is simulated."""
 
     DISPLAY_MODE: str = "auto"
@@ -172,7 +172,7 @@ class RuntimeConfig(object):
 
 
 @dataclass(frozen=True)
-class Config(object):
+class Config:
     """The whole configuration, immutable once built."""
 
     hardware: HardwareConfig = field(default_factory=HardwareConfig)

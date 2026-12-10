@@ -22,7 +22,7 @@ UNAVAILABLE_COLOR: Color = (150, 150, 150, 255)
 
 
 @dataclass(frozen=True)
-class IconConfig(object):
+class IconConfig:
     """Configuration for icons on the screen."""
 
     position: tuple[int, int]

@@ -88,7 +88,7 @@ _CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-class WeatherColors(object):
+class WeatherColors:
     """Weather condition color mappings."""
 
     COLORS = {
@@ -132,7 +132,7 @@ _TEXT_TO_ICON_CATEGORY = {
 }
 
 
-class WeatherConditions(object):
+class WeatherConditions:
     """Weather condition codes and icon mappings."""
 
     def __init__(self) -> None:
@@ -160,7 +160,7 @@ class WeatherConditions(object):
         return {"name": name, "icon": day_icon if day else night_icon, "category": category}
 
 
-class ShortNames(object):
+class ShortNames:
     """Shortened weather condition names for display."""
 
     MAPPINGS = {

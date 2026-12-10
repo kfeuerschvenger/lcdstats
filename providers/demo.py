@@ -24,7 +24,7 @@ DEMO_PUBLIC_IP = "203.0.113.42"
 DEMO_LOCAL_IP = "192.0.2.42"
 
 
-class DemoMetricsProvider(object):
+class DemoMetricsProvider:
     """Smoothly varying metrics derived from the clock."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
@@ -45,7 +45,7 @@ class DemoMetricsProvider(object):
         )
 
 
-class DemoWeatherProvider(object):
+class DemoWeatherProvider:
     """A fixed, plausible observation."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic, interval: float = 900.0) -> None:
@@ -72,7 +72,7 @@ class DemoWeatherProvider(object):
         )
 
 
-class DemoContainerProvider(object):
+class DemoContainerProvider:
     """A fixed list whose states rotate every ten seconds."""
 
     CYCLE_SECONDS = 10
