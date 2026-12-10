@@ -82,6 +82,7 @@ def setup_device(
             width=hardware.SCREEN_WIDTH,
             height=hardware.SCREEN_HEIGHT,
             rotation=hardware.SCREEN_ROTATE,
+            gpio_chip=hardware.GPIO_CHIP,
         )
 
     if display_type == "window":
@@ -202,7 +203,8 @@ def main_loop(
                 fps_timer = current_time
 
     except Exception as error:
-        logger.error(f"Error in main loop: {error}", exc_info=True)
+        # The caller logs the traceback once, with the fatal error
+        logger.error(f"Error in main loop: {error}")
         raise
 
 

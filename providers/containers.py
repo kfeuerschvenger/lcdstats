@@ -108,20 +108,28 @@ class RealContainerProvider:
                 self._publish(ContainerState(error="Docker SDK not installed"))
                 return SDK_MISSING_RETRY_SECONDS
             except Exception as error:
-                logger.warning(f"Docker connection failed: {type(error).__name__}")
+                self._log_failure("Docker connection failed", error)
                 self._publish(ContainerState(containers=previous, error="No connection"))
                 return RETRY_SECONDS
 
         try:
             containers = self._read_containers()
         except Exception as error:
-            logger.warning(f"Docker request failed: {type(error).__name__}")
+            self._log_failure("Docker request failed", error)
             self._drop_client()
             self._publish(ContainerState(containers=previous, error="Request failed"))
             return RETRY_SECONDS
 
         self._publish(ContainerState(containers=containers))
         return self._config.CONTAINER_UPDATE_INTERVAL
+
+    @staticmethod
+    def _log_failure(message: str, error: Exception) -> None:
+        """Log the error type, the detail at debug level, and a hint when the socket is not readable."""
+        logger.warning(f"{message}: {type(error).__name__}")
+        logger.debug(str(error))
+        if "permission denied" in str(error).lower():
+            logger.warning("Docker socket permission denied, check that DOCKER_GID matches the docker group")
 
     def _read_containers(self) -> tuple[ContainerInfo, ...]:
         """One list request, plus an inspect for each running container whose start time is not cached."""
