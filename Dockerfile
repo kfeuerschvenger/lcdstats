@@ -33,7 +33,6 @@ COPY utils/ ./utils/
 COPY views/ ./views/
 COPY fonts/ ./fonts/
 COPY resources/ ./resources/
-COPY tools/ ./tools/
 
 USER lcdstats
 
