@@ -19,10 +19,16 @@ flowchart LR
 
 From the repository root, with the project virtual environment:
 
-```
+```bash
+# Windows (Git Bash)
 FFMPEG=/path/to/ffmpeg .venv/Scripts/python -m tools.showcase.capture
 SLUGS=system,duck .venv/Scripts/python -m tools.showcase.capture
 .venv/Scripts/python -m tools.showcase.capture --out some/dir
+
+# Linux and macOS
+FFMPEG=/path/to/ffmpeg .venv/bin/python -m tools.showcase.capture
+SLUGS=system,duck .venv/bin/python -m tools.showcase.capture
+.venv/bin/python -m tools.showcase.capture --out some/dir
 ```
 
 Outputs go to `docs/assets/screens/` unless `--out` says otherwise. Each shot prints `OK` or `FAIL` and the exit code is non-zero if any failed.
@@ -57,7 +63,7 @@ The GIF uses a palette built from the whole clip (`palettegen`, then `paletteuse
 
 Measure smoothness with:
 
-```
+```bash
 ffmpeg -i docs/assets/screens/hero.mp4 -vf mpdecimate,showinfo -f null -
 ```
 
