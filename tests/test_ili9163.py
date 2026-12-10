@@ -194,8 +194,8 @@ def test_chip_select_is_released_even_if_the_write_fails(driver):
     assert cs.writes[-1] is True
 
 
-def test_a_failed_initialisation_does_not_leak_the_gpio_lines(driver):
-    FakeSpi.fail_on_open = True
+def test_a_failed_initialisation_does_not_leak_the_gpio_lines(driver, monkeypatch):
+    monkeypatch.setattr(FakeSpi, "fail_on_open", True)
     with pytest.raises(OSError):
         driver.ILI9163()
     assert len(FakeGpio.instances) == 3

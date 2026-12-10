@@ -23,7 +23,15 @@ COPY requirements.txt .
 RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt
 
-COPY --chown=lcdstats:lcdstats . .
+# Only what the application imports, so nothing else in the build context reaches the image.
+COPY --chown=lcdstats:lcdstats stats.py bootstrap.py input_handler.py logger.py rendering.py resource_manager.py screen_manager.py weather_data.py ./
+COPY --chown=lcdstats:lcdstats config/ ./config/
+COPY --chown=lcdstats:lcdstats devices/ ./devices/
+COPY --chown=lcdstats:lcdstats providers/ ./providers/
+COPY --chown=lcdstats:lcdstats utils/ ./utils/
+COPY --chown=lcdstats:lcdstats views/ ./views/
+COPY --chown=lcdstats:lcdstats fonts/ ./fonts/
+COPY --chown=lcdstats:lcdstats tools/ ./tools/
 
 USER lcdstats
 

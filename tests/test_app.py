@@ -154,8 +154,9 @@ class TestEsp32Host:
             stats.setup_device(config, "esp32", None, None, None)  # type: ignore[arg-type]
 
     def test_setup_device_rejects_an_unknown_display(self):
+        config = load_config(ENV)
         with pytest.raises(ValueError, match="Unsupported"):
-            stats.setup_device(load_config(ENV), "hologram", None, None)  # type: ignore[arg-type]
+            stats.setup_device(config, "hologram", None, None)  # type: ignore[arg-type]
 
 
 class TestShutdown:

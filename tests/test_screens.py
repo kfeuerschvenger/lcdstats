@@ -238,8 +238,10 @@ class TestFourthScreen:
 
     def test_a_placeholder_has_a_constant_cache_key(self, context, tmp_path):
         screen = FourthScreen(context, gif_path=str(tmp_path / "absent.gif"))
-        assert screen.cache_key() is not None
-        assert screen.cache_key() == screen.cache_key()
+        first = screen.cache_key()
+        second = screen.cache_key()
+        assert first is not None
+        assert first == second
 
     def test_a_single_frame_gif_has_a_constant_cache_key(self, context, tmp_path):
         path = tmp_path / "still.gif"
