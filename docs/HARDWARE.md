@@ -66,14 +66,7 @@ Notes on the wiring in code:
 
 ## The ILI9163 driver
 
-[`devices/ILI9163.py`](../devices/ILI9163.py) is written from the controller datasheet on top of `spidev` and `python-periphery`. It exists because a driver for this panel that runs on a Pi from CPython was not to be found. The searches behind that claim, run in December 2026:
-
-- PyPI has no `ili9163` package.
-- `luma.lcd` supports HD44780, PCD8544, ST7735, ST7567, ST7789, ILI9341, ILI9486, ILI9488, UC1701X and HT1621, not ILI9163.
-- Adafruit's CircuitPython RGB Display library lists HX8353, HX8357, ILI9341, S6D02A1, ST7789, SSD1331, SSD1351 and ST7735, not ILI9163.
-- The only Python ILI9163 driver found is [Electronutlabs_CircuitPython_ILI9163](https://github.com/electronut/Electronutlabs_CircuitPython_ILI9163), a CircuitPython `displayio` driver (one commit, no releases at the time of the search). It targets CircuitPython boards, not `spidev` on Linux.
-
-So the precise claim is "no maintained CPython driver for ILI9163 on a Raspberry Pi through `spidev`", not "no driver exists anywhere".
+[`devices/ILI9163.py`](../devices/ILI9163.py) is written for this project on top of `spidev` and `python-periphery`. No maintained CPython driver for the ILI9163 that runs on a Raspberry Pi through `spidev` was found. What was checked, in December 2026: PyPI, `luma.lcd` and Adafruit CircuitPython RGB Display. This is a statement about that search, not a claim that no driver exists anywhere.
 
 | Item | Value |
 |---|---|
