@@ -236,6 +236,24 @@ class TestFourthScreen:
         screen = FourthScreen(context, gif_path=str(path))
         assert distinct_colors(compose_frame(screen, SIZE)) >= 1
 
+    def test_a_placeholder_has_a_constant_cache_key(self, context, tmp_path):
+        screen = FourthScreen(context, gif_path=str(tmp_path / "absent.gif"))
+        assert screen.cache_key() is not None
+        assert screen.cache_key() == screen.cache_key()
+
+    def test_a_single_frame_gif_has_a_constant_cache_key(self, context, tmp_path):
+        path = tmp_path / "still.gif"
+        self.make_gif(path, [100])
+        screen = FourthScreen(context, gif_path=str(path))
+        assert len(screen.frames) == 1
+        assert screen.cache_key() is not None
+
+    def test_an_animated_gif_is_never_cached(self, context, tmp_path):
+        path = tmp_path / "anim.gif"
+        self.make_gif(path, [100, 100])
+        screen = FourthScreen(context, gif_path=str(path))
+        assert screen.cache_key() is None
+
     def test_gif_file_handle_is_released(self, context, tmp_path):
         path = tmp_path / "anim.gif"
         self.make_gif(path, [100, 100])

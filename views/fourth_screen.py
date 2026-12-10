@@ -2,6 +2,7 @@
 Fourth screen for displaying an animated GIF.
 """
 
+from collections.abc import Hashable
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageSequence
@@ -77,6 +78,12 @@ class FourthScreen(Screen):
             self.current_frame_index = (self.current_frame_index + 1) % len(self.frames)
         else:
             self._elapsed = 0.0
+
+    def cache_key(self) -> Hashable | None:
+        """A constant key when nothing moves (placeholder or single frame), None while animating."""
+        if len(self.frames) < 2:
+            return "static"
+        return None
 
     def draw(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
         """Draw the current GIF frame, or the placeholder."""

@@ -111,8 +111,10 @@ class TestScreenKeys:
         clock_state["now"] = clock_state["now"].replace(minute=10)
         assert main.cache_key() != first
 
-    def test_the_fourth_screen_is_never_cached(self, live_context, providers):
-        assert build_screens(live_context, providers)[3].cache_key() is None
+    def test_the_fourth_screen_placeholder_has_a_constant_key(self, live_context, providers):
+        screen = build_screens(live_context, providers)[3]
+        assert screen.frames == []
+        assert screen.cache_key() is not None
 
     @pytest.mark.parametrize("index", [0, 1, 2])
     def test_a_reused_frame_equals_a_fresh_one(self, live_context, providers, index):
@@ -134,10 +136,10 @@ class TestManagerKey:
         manager.update(0.0)
         assert manager.cache_key() != first
 
-    def test_the_animated_fourth_screen_has_no_key(self, manager):
+    def test_the_fourth_screen_placeholder_is_cached(self, manager):
         manager.current_index = 3
         manager.update(0.0)
-        assert manager.cache_key() is None
+        assert manager.cache_key() is not None
 
     def test_a_press_in_progress_is_never_reused(self, manager):
         manager.update(0.0)
