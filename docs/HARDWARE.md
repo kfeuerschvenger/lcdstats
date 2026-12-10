@@ -169,9 +169,9 @@ The server is created whenever Wi-Fi is up, including after a reconnect, and the
 
 States are disconnected (the boot state), connected and idle.
 
-- **Disconnected**: accepts clients, redraws the waiting screen with address and uptime every 60 s. A long press goes to idle with a black screen, a short press does nothing.
+- **Disconnected**: accepts clients, redraws the waiting screen with address and uptime every 60 s, and at once when the address changes. It shows no address while the link is down. A long press goes to idle with a black screen, a short press does nothing.
 - **Connected**: entered on the first valid `DISPLAY` payload. No client, or 30 s without data, goes back to disconnected. A short press sends `REQUEST_NEXT_SCREEN`. A long press sends `REQUEST_STOP_SENDING`, disconnects the client, blanks the screen and goes idle. While the button is held the progress ring is drawn.
-- **Idle**: does not accept clients but keeps the Wi-Fi link and the server alive. Any press goes to disconnected. After three minutes in disconnected the firmware goes idle on its own without clearing the screen.
+- **Idle**: keeps the Wi-Fi link and the server maintained but accepts no client until it wakes. Any press goes to disconnected. After three minutes in disconnected the firmware goes idle on its own without clearing the screen.
 
 The waiting screen text is English: `Disconnected`, `Waiting for`, `client...`, the address, and the uptime.
 
@@ -190,7 +190,7 @@ One client at a time, with Nagle's algorithm disabled. The firmware sends the ha
 | SLPOUT pause | 150 ms | 255 ms |
 | Window offsets | 0 and 0 by default, configurable | column 2, row 3, fixed in `config.h` |
 | Windows in the init sequence | CASET and PASET 0 to 127, no offset | none sent |
-| Byte order on the wire | big-endian, built with numpy | the firmware swaps each byte pair in the buffer before writing |
+| Byte order on the wire | big-endian, built with numpy | the firmware swaps the buffer to big-endian for the transfer and restores it afterwards |
 
 The two initialisation sequences differ in values (FRMCTR1, VMOFCTR), in commands (GCV, NORON) and in pauses. None of these differences is provably equivalent, because they change the frame rate, the contrast voltages and the gamma, so they were left as they are until both are compared on the same panel. The firmware was tuned on one module and the Python driver on another, which is also why the offsets differ.
 
