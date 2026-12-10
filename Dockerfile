@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 
+# Needs BuildKit (the default builder in Docker 23 and newer): the runtime stage uses RUN --mount.
 # Build stage: compile the wheels that have no prebuilt aarch64 wheel (spidev).
 FROM python:3.11-slim-bookworm AS builder
 

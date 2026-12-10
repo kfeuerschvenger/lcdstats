@@ -11,7 +11,7 @@ services:
     # On the Raspberry Pi, add docker-compose.pi.yml for real host metrics:
     #   docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
     environment:
-      # Display mode: 'window', 'esp32' or 'raspberry'
+      # Display mode: 'esp32' or 'raspberry'
       DISPLAY_MODE: ${DISPLAY_MODE:-esp32}
 
       # Simulated metrics, weather and containers. Overridden by docker-compose.pi.yml.

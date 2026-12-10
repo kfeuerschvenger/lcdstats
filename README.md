@@ -302,16 +302,19 @@ pip install -r requirements.txt
 
 **Important Note on Docker Mode:**
 
-When running in Docker, the app **cannot access real system metrics** (CPU temp, memory usage, etc.) because it's isolated in a container. Docker mode is primarily useful for:
+The base `docker-compose.yml` runs with simulated data. Add `docker-compose.pi.yml` on a Raspberry Pi to get real host metrics (CPU, memory, temperature) and Docker container stats. Docker mode is primarily useful for:
 - **ESP32 WiFi display**: Stream to remote display (works perfectly)
 - **Development/Testing**: Simulated data for UI testing
 - **Portability**: Easy deployment without system dependencies
 
-For **native LCD with real metrics**, use native installation (Option 1).
+The image build needs BuildKit, which is the default builder in Docker 23 and newer, and the Compose v2 plugin (`docker compose`, not `docker-compose`).
 
 ```bash
-# Quick start with docker-compose
-docker-compose up -d
+# Quick start with real metrics on a Raspberry Pi
+docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
+
+# Simulated data
+docker compose up -d
 
 # Or build and run manually
 docker build -t lcdstats .
@@ -324,8 +327,9 @@ docker run -d \
 ```
 
 **Docker environment variables:**
-- `DISPLAY_MODE`: `window` (default), `esp32`, or `raspberry`
-- `ESP32_HOST`: IP address of ESP32 (required for `esp32` mode, ignored by the others)
+- `DISPLAY_MODE`: `esp32` (default) or `raspberry`
+- `ESP32_HOST`: IP address of ESP32 (required for `esp32` mode, ignored by the others), set it in a local `.env` file
+- `GPIO_CHIP`: GPIO device used by the SPI display, `/dev/gpiochip0` by default (`/dev/gpiochip4` on older Pi 5 kernels)
 - `SPI_GID` and `GPIO_GID`: host group IDs of `spi` and `gpio` (`getent group spi gpio`), required by `docker-compose.spi.yml`, which runs the SPI display (`DISPLAY_MODE=raspberry`) from the container without privileges: `docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d`
 
 ### Option 3: Windows Simulation Setup
@@ -420,14 +424,14 @@ python stats.py --display esp32 --esp32-host <esp32-ip>
 
 ### Docker Mode (ESP32 WiFi)
 ```bash
-# Edit docker-compose.yml with your ESP32 IP, then:
-docker-compose up -d
+# Put ESP32_HOST=<esp32-ip> in a .env file next to docker-compose.yml, then:
+docker compose up -d
 
 # View logs with color coding
-docker-compose logs -f
+docker compose logs -f
 
 # Stop
-docker-compose down
+docker compose down
 ```
 
 ### Windows Simulation Mode
@@ -538,9 +542,9 @@ The project follows professional software engineering practices with centralized
 - Check logs: `docker logs lcdstats`
 - Common issues:
   - ESP32 not reachable: verify with `ping <esp32-ip>`
-  - Wrong ESP32_HOST in docker-compose.yml
+  - Wrong ESP32_HOST in the `.env` file
   - ESP32 not powered on or firmware not uploaded
-- Try rebuilding: `docker-compose down && docker-compose build --no-cache && docker-compose up`
+- Try rebuilding: `docker compose down && docker compose build --no-cache && docker compose up`
 
 ### Docker Mode Issues
 
@@ -548,13 +552,13 @@ The project follows professional software engineering practices with centralized
 **Solution**:
 - Verify `network_mode: host` is set in docker-compose.yml
 - Test connectivity from host: `ping <esp32-ip>` should work
-- Check ESP32_HOST environment variable matches actual ESP32 IP
+- Check that ESP32_HOST in the `.env` file matches the actual ESP32 IP
 - Ensure ESP32 is on same network as Raspberry Pi
 
 **Problem**: System metrics show weird/simulated data  
 **Solution**:
 - Verify `LCDSTATS_DEMO: "false"` is set, which docker-compose.pi.yml does (`-f docker-compose.yml -f docker-compose.pi.yml`)
-- Rebuild container: `docker-compose build --no-cache`
+- Rebuild container: `docker compose build --no-cache`
 
 ### Native LCD Issues
 
