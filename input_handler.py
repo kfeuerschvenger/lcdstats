@@ -8,14 +8,18 @@ fires while the button is still held, a short press fires on release.
 
 import time
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from config.config import AppConfig, HardwareConfig
 from logger import get_logger
 
+if TYPE_CHECKING:
+    import tkinter
+
 logger = get_logger("InputHandler")
 
 
-class InputHandler:
+class InputHandler(object):
     """Handles button input for both GPIO and keyboard."""
 
     def __init__(
@@ -61,40 +65,48 @@ class InputHandler:
         try:
             from periphery import GPIO
 
-            self._gpio = GPIO(self._hardware.GPIO_CHIP, self._hardware.BUTTON_PIN, "in", bias="pull_up")
-            self._reader = lambda: not self._gpio.read()
-            logger.info(f"GPIO initialized (pin {self._hardware.BUTTON_PIN})")
+            gpio = GPIO(self._hardware.GPIO_CHIP, self._hardware.BUTTON_PIN, "in", bias="pull_up")
+
+            def read_active_low() -> bool:
+                return not gpio.read()
+
+            self._gpio = gpio
+            self._reader = read_active_low
+            logger.info("GPIO initialized (pin %s)", self._hardware.BUTTON_PIN)
         except ImportError:
             logger.error("periphery module not found, button input disabled")
         except Exception as error:
-            logger.error(f"GPIO initialization failed: {error}")
+            logger.exception("GPIO initialization failed: %s", error)
             logger.warning("Continuing without GPIO, button input disabled")
 
-    def register_keybinding(self, window) -> None:
+    def register_keybinding(self, window: "tkinter.Misc") -> None:
         """Register the space bar as the button on a Tkinter window."""
         self._window = window
         window.bind("<KeyPress-space>", self._on_key_press)
         window.bind("<KeyRelease-space>", self._on_key_release)
         logger.info("Keyboard bindings registered (Spacebar = button)")
 
-    def _on_key_press(self, event) -> None:
+    def _on_key_press(self, event: "tkinter.Event") -> None:
         self._key_down = True
 
-    def _on_key_release(self, event) -> None:
+    def _on_key_release(self, event: "tkinter.Event") -> None:
         self._key_down = False
 
-    def _is_down(self) -> bool:
-        """Whether the button, from any source, is down right now."""
-        if self._key_down:
-            return True
-        if self._reader is None:
-            return False
+    def _read_button(self) -> bool:
+        """Read the GPIO or injected reader, disabling it for good if it raises."""
         try:
             return bool(self._reader())
         except Exception as error:
-            logger.error(f"Button read failed, input disabled: {error}")
+            logger.exception("Button read failed, input disabled: %s", error)
             self._reader = None
             return False
+
+    def _is_down(self) -> bool:
+        """Whether the button, from any source, is down right now."""
+        down = self._key_down
+        if not down and self._reader is not None:
+            down = self._read_button()
+        return down
 
     def update(self) -> None:
         """Advance the press state machine. Call once per frame."""
@@ -117,20 +129,20 @@ class InputHandler:
         elif not self._long_handled and now - self._pressed_since >= self._app.LONG_PRESS_THRESHOLD:
             self._long_press_detected = True
             self._long_handled = True
-            logger.info(f"Long press detected ({now - self._pressed_since:.1f}s)")
+            logger.info("Long press detected (%.1fs)", now - self._pressed_since)
 
     def _finish_press(self, duration: float) -> None:
         """Classify a press that was just released."""
         if self._long_handled:
             return
         if duration < self._app.DEBOUNCE_SECONDS:
-            logger.debug(f"Ignored bounce ({duration * 1000:.0f}ms)")
+            logger.debug("Ignored bounce (%.0fms)", duration * 1000)
         elif duration >= self._app.LONG_PRESS_THRESHOLD:
             self._long_press_detected = True
-            logger.info(f"Long press detected ({duration:.1f}s)")
+            logger.info("Long press detected (%.1fs)", duration)
         else:
             self._short_press_detected = True
-            logger.debug(f"Short press detected ({duration:.2f}s)")
+            logger.debug("Short press detected (%.2fs)", duration)
 
     def was_button_pressed(self) -> bool:
         """True once after a short press."""
@@ -169,6 +181,6 @@ class InputHandler:
             try:
                 self._gpio.close()
             except Exception as error:
-                logger.debug(f"Error closing GPIO: {error}")
+                logger.debug("Error closing GPIO: %s", error)
             self._gpio = None
         self._reader = None
