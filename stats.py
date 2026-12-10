@@ -50,14 +50,35 @@ class ShutdownEvent(threading.Event):
         wake.set()
 
 
-# Set by the signal handlers and by the window when it is closed
+# Set by the window when it is closed
 shutdown = ShutdownEvent()
+
+# Set by the signal handlers. A signal runs on the main thread between two bytecodes, possibly
+# while that thread holds the lock of an event, so the handler may take no lock: it assigns a
+# plain flag, and the pacer notices it within MAX_WAIT_SLICE.
+_signal_received = False
+
+# Longest single wait of the pacer. It bounds how long a signal, which cannot wake an event,
+# goes unnoticed.
+MAX_WAIT_SLICE = 0.25
 
 
 def signal_handler(sig: int, frame: FrameType | None) -> None:
-    """Handle interrupt signals."""
-    logger.info("Interrupt signal received")
-    shutdown.set()
+    """Record an interrupt signal. Lock-free: see ``_signal_received``."""
+    global _signal_received
+    _signal_received = True
+
+
+def stop_requested() -> bool:
+    """True once a signal arrived or the shutdown event was set."""
+    return _signal_received or shutdown.is_set()
+
+
+def reset_stop_request() -> None:
+    """Forget any earlier stop request."""
+    global _signal_received
+    _signal_received = False
+    shutdown.clear()
 
 
 def request_shutdown() -> None:
@@ -140,6 +161,8 @@ def setup_device(
             """Advance to the next screen when the ESP32 asks for it."""
             logger.debug("ESP32 requested next screen (was: %s)", last_screen)
             screen_manager.request_next_screen()
+            # A request raised while a frame is being composed leaves the event set, and the next
+            # wait then returns at once: one extra immediate frame per press at most, harmless.
             wake.set()
 
         def on_request_stop() -> None:
@@ -179,24 +202,38 @@ class FramePacer:
     Each frame is due one period after the previous deadline, so the lateness of a sleep never
     accumulates into a lower frame rate. A loop more than a period behind restarts its schedule
     from now instead of running frames back to back. The sleep is an event wait: setting the event
-    ends it at once, and the frame that follows serves whatever raised it.
+    (a next-screen request from the ESP32 receiver thread) ends it at once, and the frame that
+    follows serves whatever raised it. The wait is cut into slices of at most ``MAX_WAIT_SLICE``
+    and ``should_stop`` is polled between them, so a stop request that cannot set the event (a
+    signal handler, which must stay lock-free) is noticed within one slice.
     """
 
-    def __init__(self, period: float, clock: Callable[[], float], wake_up: threading.Event) -> None:
+    def __init__(
+        self,
+        period: float,
+        clock: Callable[[], float],
+        wake_up: threading.Event,
+        should_stop: Callable[[], bool],
+    ) -> None:
         """Start the schedule now, so the first frame is due immediately."""
         self.period = period
         self.clock = clock
         self.wake_up = wake_up
+        self.should_stop = should_stop
         self.last_frame_time = clock()
         self.next_deadline = self.last_frame_time
 
     def wait_for_next_frame(self) -> tuple[float, float] | None:
         """Sleep until the next frame is due. Returns its time and the delta, or None on shutdown."""
-        remaining = self.next_deadline - self.clock()
-        woken = remaining > 0 and self.wake_up.wait(remaining)
+        woken = False
+        while not woken and not self.should_stop():
+            remaining = self.next_deadline - self.clock()
+            if remaining <= 0:
+                break
+            woken = self.wake_up.wait(min(remaining, MAX_WAIT_SLICE))
         # Clear before the frame is updated: a request raised from here on is served by this frame
         self.wake_up.clear()
-        if shutdown.is_set():
+        if self.should_stop():
             return None
 
         now = self.clock()
@@ -237,18 +274,16 @@ def main_loop(
     *,
     clock: Callable[[], float] = time.monotonic,
     wake_event: threading.Event | None = None,
+    should_stop: Callable[[], bool] = stop_requested,
 ) -> None:
     """
     Run frames until shutdown is requested or the window closes.
 
-    Frames are paced on absolute deadlines: each one is due a period after the previous deadline, so
-    the wake-up latency of a sleep never accumulates into a lower frame rate. A loop that falls more
-    than a period behind restarts its schedule from now instead of running frames back to back. The
-    sleep is an event wait, so ``wake`` (a next-screen request or a shutdown) cuts it short and the
-    request is served at once. ``clock`` and ``wake_event`` are injectable for tests.
+    Pacing is described on ``FramePacer``. ``clock``, ``wake_event`` and ``should_stop`` are
+    injectable for tests.
     """
     size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
-    pacer = FramePacer(1 / config.app.FPS, clock, wake if wake_event is None else wake_event)
+    pacer = FramePacer(1 / config.app.FPS, clock, wake if wake_event is None else wake_event, should_stop)
 
     fps_log = FpsLog(pacer.last_frame_time)
     frame_cache = FrameCache()
@@ -258,7 +293,7 @@ def main_loop(
     logger.info("Starting main loop (target FPS: %s)", config.app.FPS)
 
     # An exception propagates to the caller, which logs it once with its traceback.
-    while not shutdown.is_set():
+    while not should_stop():
         if isinstance(device, ClosableDevice) and device.is_closed():
             logger.info("Display window closed")
             break
@@ -321,7 +356,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         logger.critical("ESP32 display mode needs a host: set ESP32_HOST or pass --esp32-host")
         sys.exit(1)
 
-    shutdown.clear()
+    reset_stop_request()
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
