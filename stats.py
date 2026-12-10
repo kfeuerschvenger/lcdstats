@@ -209,6 +209,25 @@ class FramePacer:
         return now, delta
 
 
+class FpsLog:
+    """Logs the measured frame rate at debug level every few seconds."""
+
+    INTERVAL = 5.0
+
+    def __init__(self, start: float) -> None:
+        """Start counting at ``start``."""
+        self.started = start
+        self.frames = 0
+
+    def frame(self, now: float) -> None:
+        """Count one frame, and report and restart the count once the interval has passed."""
+        self.frames += 1
+        if now - self.started >= self.INTERVAL:
+            logger.debug("Actual FPS: %.1f", self.frames / (now - self.started))
+            self.frames = 0
+            self.started = now
+
+
 def main_loop(
     device: Device,
     screen_manager: ScreenManager,
@@ -231,8 +250,7 @@ def main_loop(
     size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
     pacer = FramePacer(1 / config.app.FPS, clock, wake if wake_event is None else wake_event)
 
-    frame_count = 0
-    fps_timer = pacer.last_frame_time
+    fps_log = FpsLog(pacer.last_frame_time)
     frame_cache = FrameCache()
     last_sent = float("-inf")
     last_heartbeat = float("-inf")
@@ -266,11 +284,7 @@ def main_loop(
 
         last_heartbeat = _beat_heartbeat(heartbeat_path, current_time, last_heartbeat)
 
-        frame_count += 1
-        if current_time - fps_timer >= 5.0:
-            logger.debug("Actual FPS: %.1f", frame_count / (current_time - fps_timer))
-            frame_count = 0
-            fps_timer = current_time
+        fps_log.frame(current_time)
 
 
 def parse_args(argv: Sequence[str] | None, config: Config) -> argparse.Namespace:
