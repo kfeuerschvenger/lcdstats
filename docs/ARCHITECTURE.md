@@ -75,7 +75,7 @@ The same `compose_frame` serves the loop, the tests and the screenshot tool, so 
 | 0 | `MainScreen` | Metrics snapshot | Temperature, memory, disk, CPU coloured by value, local and public address, uptime, clock. Unavailable values show `N/A` in grey. The cache key is the snapshot plus the minute, so a static system redraws at most once a minute |
 | 1 | `SecondaryScreen` | Weather state | Three states: loading, error and data. With stale data after a failure a warning icon shows. A countdown shows the next refresh |
 | 2 | `ThirdScreen` | Container list | Header with running over total, then rows with name and uptime. Pages of at most five containers, balanced (six containers make two pages of three), rotating every four seconds. Demo data is dimmed and footed `Demo data` |
-| 3 | `FourthScreen` | A GIF file | Frames are resized to 128x128 with nearest neighbour and paced by each frame's duration. A missing or unreadable file shows a placeholder and logs once |
+| 3 | `FourthScreen` | A GIF file | Frames are resized to 128x128 with nearest neighbour and paced by each frame's duration. The cache key is the index of the GIF frame on show, so a frame that lasts several loop iterations is composed once. A missing or unreadable file shows a placeholder and logs once |
 
 Short press wraps around with modulo. Screens receive their providers through the constructor and never import a concrete provider.
 

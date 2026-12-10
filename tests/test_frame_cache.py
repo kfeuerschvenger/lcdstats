@@ -111,10 +111,13 @@ class TestScreenKeys:
         clock_state["now"] = clock_state["now"].replace(minute=10)
         assert main.cache_key() != first
 
-    def test_the_fourth_screen_dance_is_never_cached(self, live_context, providers):
+    def test_the_fourth_screen_dance_is_keyed_by_its_gif_frame(self, live_context, providers):
         screen = build_screens(live_context, providers)[3]
         assert len(screen.frames) > 1
-        assert screen.cache_key() is None
+        first = screen.cache_key()
+        assert first is not None
+        screen.update(screen.durations[0] + 0.001)
+        assert screen.cache_key() != first
 
     @pytest.mark.parametrize("index", [0, 1, 2])
     def test_a_reused_frame_equals_a_fresh_one(self, live_context, providers, index):
@@ -136,10 +139,13 @@ class TestManagerKey:
         manager.update(0.0)
         assert manager.cache_key() != first
 
-    def test_the_fourth_screen_dance_is_not_cached(self, manager):
+    def test_the_fourth_screen_key_changes_with_its_gif_frame(self, manager):
         manager.current_index = 3
         manager.update(0.0)
-        assert manager.cache_key() is None
+        first = manager.cache_key()
+        assert first is not None
+        manager.update(manager.screens[3].durations[0] + 0.001)
+        assert manager.cache_key() != first
 
     def test_a_press_in_progress_is_never_reused(self, manager):
         manager.update(0.0)

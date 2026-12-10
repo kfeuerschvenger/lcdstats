@@ -80,10 +80,10 @@ class FourthScreen(Screen):
             self._elapsed = 0.0
 
     def cache_key(self) -> Hashable | None:
-        """A constant key when nothing moves (placeholder or single frame), None while animating."""
+        """The GIF frame on show: a frame lasts several loop iterations and looks the same in each."""
         if len(self.frames) < 2:
             return "static"
-        return None
+        return self.current_frame_index
 
     def draw(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
         """Draw the current GIF frame, or the placeholder."""
