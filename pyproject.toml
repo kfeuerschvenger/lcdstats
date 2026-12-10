@@ -40,6 +40,10 @@ addopts = "-ra"
 # Deprecations are errors so a Pillow or numpy upgrade cannot break rendering silently.
 filterwarnings = ["error"]
 
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "tools/*", ".venv/*"]
+
 [tool.ruff]
 line-length = 110
 target-version = "py311"
