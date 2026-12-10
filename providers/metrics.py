@@ -23,7 +23,8 @@ LOCAL_IP_REFRESH_SECONDS = 30.0
 PUBLIC_IP_USER_AGENT = "lcdstats"
 MAX_PUBLIC_IP_RESPONSE = 64
 
-CpuTimes = tuple[int, int]  # (idle, total) jiffies
+# (idle, total) jiffies
+CpuTimes = tuple[int, int]
 
 
 # =============================================================================
@@ -31,18 +32,23 @@ CpuTimes = tuple[int, int]  # (idle, total) jiffies
 # =============================================================================
 
 
+def _cpu_times_from_fields(fields: list[str]) -> CpuTimes | None:
+    """Turn the counters of a ``cpu`` line into (idle, total), None when they are malformed."""
+    try:
+        values = [int(v) for v in fields]
+    except ValueError:
+        return None
+    if len(values) < 5:
+        return None
+    # Idle is idle + iowait, and guest time is already counted in user
+    return values[3] + values[4], sum(values[:8])
+
+
 def parse_cpu_times(stat_text: str) -> CpuTimes | None:
     """Return (idle, total) jiffies from the aggregate ``cpu`` line of /proc/stat."""
     for line in stat_text.splitlines():
         if line.startswith("cpu "):
-            try:
-                values = [int(v) for v in line.split()[1:]]
-            except ValueError:
-                return None
-            if len(values) < 5:
-                return None
-            idle = values[3] + values[4]  # idle + iowait
-            return idle, sum(values[:8])  # guest time is already counted in user
+            return _cpu_times_from_fields(line.split()[1:])
     return None
 
 
@@ -130,7 +136,7 @@ def fetch_public_ip(
             response.close()
         return parse_public_ip(body.decode("utf-8", errors="replace"))
     except requests.RequestException as error:
-        logger.debug(f"Public IP lookup failed: {type(error).__name__}")
+        logger.debug("Public IP lookup failed: %s", type(error).__name__)
         return None
 
 
@@ -157,7 +163,7 @@ def _read(path: Path) -> str | None:
 # =============================================================================
 
 
-class RealMetricsProvider:
+class RealMetricsProvider(object):
     """
     Samples the host in a background thread and publishes immutable snapshots.
 
@@ -224,7 +230,7 @@ class RealMetricsProvider:
             self._snapshot = replace(self._snapshot, **changes)
 
     def _metrics_step(self) -> float:
-        changes: dict = {}
+        changes: dict[str, float | str | None] = {}
 
         stat = _read(self._proc / "stat")
         current = parse_cpu_times(stat) if stat else None

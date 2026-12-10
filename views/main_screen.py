@@ -2,7 +2,7 @@
 Main screen for displaying system information.
 """
 
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
@@ -22,7 +22,7 @@ UNAVAILABLE_COLOR: Color = (150, 150, 150, 255)
 
 
 @dataclass(frozen=True)
-class IconConfig:
+class IconConfig(object):
     """Configuration for icons on the screen."""
 
     position: tuple[int, int]
@@ -116,6 +116,6 @@ class MainScreen(Screen):
         return (self.metrics.snapshot(), format_timezone_clock(self.context.now()))
 
     @staticmethod
-    def _color(value: float | None, colorize) -> Color:
+    def _color(value: float | None, colorize: Callable[[float], Color]) -> Color:
         """Colour for a metric, grey when it is unavailable."""
         return UNAVAILABLE_COLOR if value is None else colorize(value)

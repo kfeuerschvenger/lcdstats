@@ -4,7 +4,6 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
 from urllib.parse import quote, quote_plus
 
 import requests
@@ -29,32 +28,36 @@ def redact(text: str, secret: str) -> str:
     return _KEY_PARAMETER.sub(rf"\1{REDACTED}", text)
 
 
+# The first matching entry wins, so a subclass has to come before its parent
+_ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
+    ((requests.exceptions.JSONDecodeError,), "Bad response"),
+    ((requests.Timeout,), "API timeout"),
+    ((requests.ConnectionError,), "Network error"),
+    ((requests.RequestException,), "Request failed"),
+    ((ValueError, KeyError, TypeError), "Bad response"),
+)
+
+
 def describe_error(error: Exception) -> str:
     """Short, key-free message for the screen. The exception text is never used."""
-    if isinstance(error, requests.exceptions.JSONDecodeError):
-        return "Bad response"
-    if isinstance(error, requests.Timeout):
-        return "API timeout"
     if isinstance(error, requests.HTTPError):
         status = getattr(error.response, "status_code", None)
         return f"HTTP {status}" if status else "HTTP error"
-    if isinstance(error, requests.ConnectionError):
-        return "Network error"
-    if isinstance(error, requests.RequestException):
-        return "Request failed"
-    if isinstance(error, ValueError | KeyError | TypeError):
-        return "Bad response"
+    for kinds, message in _ERROR_MESSAGES:
+        if isinstance(error, kinds):
+            return message
     return "Unexpected error"
 
 
-def _number(value: Any, default: float) -> float:
+def _number(value: object, default: float) -> float:
+    """Convert a JSON value to a float, falling back to ``default`` when it is not numeric."""
     try:
         return float(value)
     except (TypeError, ValueError):
         return default
 
 
-def parse_weather(payload: Any) -> WeatherData:
+def parse_weather(payload: object) -> WeatherData:
     """Build a WeatherData from the API JSON. Raises ValueError when the shape is wrong."""
     if not isinstance(payload, dict) or not isinstance(payload.get("current"), dict):
         raise ValueError("missing current conditions")
@@ -75,7 +78,7 @@ def parse_weather(payload: Any) -> WeatherData:
     )
 
 
-class RealWeatherProvider:
+class RealWeatherProvider(object):
     """
     Fetches weather in the background. The last good observation survives failures.
 
@@ -122,13 +125,13 @@ class RealWeatherProvider:
             data = self._fetch()
         except Exception as error:
             message = describe_error(error)
-            logger.warning(f"Weather update failed: {message}")
+            logger.warning("Weather update failed: %s", message)
             logger.debug(redact(str(error), self._api.WEATHER_API_KEY))
             delay = self._api.WEATHER_RETRY_INTERVAL
             self._publish(WeatherState(data=last_data, error=message, next_refresh_at=self._clock() + delay))
             return delay
 
-        logger.info(f"Weather updated: {data.location}, {data.temp_c:.0f} C")
+        logger.info("Weather updated: %s, %.0f C", data.location, data.temp_c)
         delay = self._api.WEATHER_UPDATE_INTERVAL
         self._publish(WeatherState(data=data, error=None, next_refresh_at=self._clock() + delay))
         return delay

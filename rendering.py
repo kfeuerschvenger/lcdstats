@@ -33,7 +33,7 @@ def compose_frame(screen: Drawable, size: tuple[int, int] = (128, 128)) -> Image
     return background.convert("RGB")
 
 
-class FrameCache:
+class FrameCache(object):
     """
     Reuses the last composed frame while the screen reports the same ``cache_key``.
 

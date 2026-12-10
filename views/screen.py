@@ -20,7 +20,7 @@ def local_now() -> datetime:
 
 
 @dataclass(frozen=True)
-class ScreenContext:
+class ScreenContext(object):
     """
     Everything a screen needs that is not data: configuration, resources and time.
 
@@ -39,7 +39,7 @@ class ScreenContext:
         return cls(config=config, resources=ResourceManager(config.fonts), **overrides)
 
 
-class Screen:
+class Screen(object):
     """Base class for screens in the application."""
 
     def __init__(self, context: ScreenContext) -> None:
@@ -56,7 +56,8 @@ class Screen:
     def draw(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
         """Draw the screen. This method should be overridden by subclasses."""
 
-    def cache_key(self) -> Hashable | None:
+    @staticmethod
+    def cache_key() -> Hashable | None:
         """
         Everything that changes what ``draw`` produces, as a hashable value.
 

@@ -16,7 +16,7 @@ from views.screen import Screen
 logger = get_logger("ScreenManager")
 
 
-class ScreenManager:
+class ScreenManager(object):
     """Manages screen switching and rendering."""
 
     def __init__(
@@ -42,8 +42,8 @@ class ScreenManager:
 
         self.progress_indicator = ProgressIndicator(visual)
 
-        logger.info(f"Screen manager initialized with {len(screens)} screens")
-        logger.info(f"Starting on screen {self.current_index + 1}")
+        logger.info("Screen manager initialized with %s screens", len(screens))
+        logger.info("Starting on screen %s", self.current_index + 1)
 
     def request_next_screen(self) -> None:
         """Ask for the next screen from any thread. It takes effect on the next update."""
@@ -93,10 +93,8 @@ class ScreenManager:
         so neither is ever reused.
         """
         if not self.device_on:
-            return ("off",)
-        if self.current_press_duration > 0:
-            return None
-        screen_key = self.current_screen.cache_key()
+            return ("off", None)
+        screen_key = None if self.current_press_duration > 0 else self.current_screen.cache_key()
         if screen_key is None:
             return None
         return (self.current_index, screen_key)
@@ -124,4 +122,4 @@ class ScreenManager:
 
         old_index = self.current_index
         self.current_index = (self.current_index + 1) % len(self.screens)
-        logger.info(f"Screen switched: {old_index + 1} -> {self.current_index + 1}")
+        logger.info("Screen switched: %s -> %s", old_index + 1, self.current_index + 1)

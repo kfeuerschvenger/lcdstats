@@ -162,4 +162,4 @@ class TestManagerKey:
     def test_a_switched_off_display_has_a_constant_key(self, manager):
         manager.toggle_device_state()
         manager.update(0.0)
-        assert manager.cache_key() == ("off",)
+        assert manager.cache_key() == ("off", None)

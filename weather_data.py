@@ -5,6 +5,8 @@ Separated from business logic for maintainability.
 
 Color = tuple[int, int, int, int]
 
+_ICE_PELLETS = "Ice pellets"
+
 # Icon code points (Line Awesome) per category, as (day, night).
 CATEGORY_ICONS: dict[str, tuple[int, int]] = {
     "clear": (61829, 61830),
@@ -55,7 +57,7 @@ _CONDITIONS: tuple[tuple[int, str, str], ...] = (
     (1219, "Moderate snow", "snow"),
     (1222, "Patchy heavy snow", "snow"),
     (1225, "Heavy snow", "snow"),
-    (1237, "Ice pellets", "sleet"),
+    (1237, _ICE_PELLETS, "sleet"),
     (1240, "Light rain shower", "rain"),
     (1243, "Moderate or heavy rain shower", "heavy_rain"),
     (1246, "Torrential rain shower", "heavy_rain"),
@@ -74,7 +76,19 @@ _CONDITIONS: tuple[tuple[int, str, str], ...] = (
 _NIGHT_NAMES = {1000: "Clear"}
 
 
-class WeatherColors:
+# Colour category per keyword group. The first group with a keyword in the text wins.
+_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("thunder", ("thunder",)),
+    ("snow", ("snow", "blizzard")),
+    ("sleet", ("sleet", "ice pellet")),
+    ("rain", ("rain", "drizzle", "shower")),
+    ("fog", ("fog", "mist")),
+    ("cloudy", ("cloudy", "overcast")),
+    ("sunny", ("sunny", "clear")),
+)
+
+
+class WeatherColors(object):
     """Weather condition color mappings."""
 
     COLORS = {
@@ -95,22 +109,9 @@ class WeatherColors:
     def get_category(cls, condition_text: str) -> str:
         """Determine the colour category from the condition text."""
         text = condition_text.lower()
-
-        if "thunder" in text:
-            return "thunder"
-        if any(word in text for word in ("snow", "blizzard")):
-            return "snow"
-        if any(word in text for word in ("sleet", "ice pellet")):
-            return "sleet"
-        if any(word in text for word in ("rain", "drizzle", "shower")):
-            return "rain"
-        if any(word in text for word in ("fog", "mist")):
-            return "fog"
-        if any(word in text for word in ("cloudy", "overcast")):
-            return "cloudy"
-        if any(word in text for word in ("sunny", "clear")):
-            return "sunny"
-
+        for category, words in _CATEGORY_KEYWORDS:
+            if any(word in text for word in words):
+                return category
         return "default"
 
     @classmethod
@@ -131,14 +132,14 @@ _TEXT_TO_ICON_CATEGORY = {
 }
 
 
-class WeatherConditions:
+class WeatherConditions(object):
     """Weather condition codes and icon mappings."""
 
     def __init__(self) -> None:
         """Build the lookup table."""
         self.lookup = {code: (name, category) for code, name, category in _CONDITIONS}
 
-    def get_condition_info(self, code: int, is_day: bool | int, text: str = "") -> dict:
+    def get_condition_info(self, code: int, is_day: bool | int, text: str = "") -> dict[str, str | int]:
         """
         Name and icon code point for a condition.
 
@@ -159,7 +160,7 @@ class WeatherConditions:
         return {"name": name, "icon": day_icon if day else night_icon, "category": category}
 
 
-class ShortNames:
+class ShortNames(object):
     """Shortened weather condition names for display."""
 
     MAPPINGS = {
@@ -186,8 +187,8 @@ class ShortNames:
         "Moderate or heavy snow showers": "Snow shower",
         "Moderate or heavy rain shower": "Rain shower",
         "Torrential rain shower": "Torrent rain",
-        "Light showers of ice pellets": "Ice pellets",
-        "Moderate or heavy showers of ice pellets": "Ice pellets",
+        "Light showers of ice pellets": _ICE_PELLETS,
+        "Moderate or heavy showers of ice pellets": _ICE_PELLETS,
         "Patchy light rain with thunder": "Rain thunder",
         "Moderate or heavy rain with thunder": "Rain thunder",
         "Patchy light snow with thunder": "Snow thunder",
