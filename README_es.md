@@ -104,7 +104,7 @@ Elige un camino: una ventana de escritorio sin hardware, un ESP32-C3 por Wi-Fi, 
 
 ### Sin hardware: ventana de escritorio
 
-Datos simulados, nada que cablear. Linux y macOS (bash). Requisito previo: `sudo apt install python3-venv python3-tk` en Debian y Ubuntu, `brew install python-tk` para Python de Homebrew en macOS.
+Datos simulados, nada que cablear. Linux y macOS (bash). Requisito previo: `sudo apt install python3-venv python3-tk` en Debian y Ubuntu, `brew install python-tk` para Python de Homebrew en macOS, y los paquetes de Tk y venv de tu distribución en el resto.
 
 ```bash
 git clone https://github.com/kfeuerschvenger/lcdstats.git

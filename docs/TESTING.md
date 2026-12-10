@@ -25,7 +25,7 @@ flowchart LR
 
 ## Running
 
-Linux and macOS (bash):
+Linux and macOS (bash). On Debian and Ubuntu install `python3-venv` and `python3-tk` first, see [ENVIRONMENT.md](ENVIRONMENT.md):
 
 ```bash
 python3 -m venv .venv
@@ -113,11 +113,13 @@ SLUGS=system,duck python -m tools.showcase.capture   # some shots
 FFMPEG=/path/to/ffmpeg python -m tools.showcase.capture --out some/dir
 ```
 
-In PowerShell set the variable on its own line first:
+In PowerShell set the variables on their own lines first. They last for the whole session, so remove `SLUGS` afterwards or later runs capture only those shots:
 
 ```powershell
+$env:FFMPEG = "C:\path\to\ffmpeg.exe"
 $env:SLUGS = "system,duck"
 python -m tools.showcase.capture
+Remove-Item Env:SLUGS
 ```
 
 The stills need only Pillow. The hero needs ffmpeg, set through `FFMPEG` or on the `PATH`, and must stay under 8 MB. The pipeline is covered by `test_showcase.py`.
