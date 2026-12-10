@@ -7,7 +7,7 @@
 
 # Testing
 
-pytest layout, fixtures and fakes, coverage, the demo providers, the screenshot pipeline and the strict SonarQube profile. No test needs hardware, the network, Docker, a display server or Tk.
+pytest layout, fixtures and fakes, coverage, the demo providers, the screenshot pipeline and the strict SonarQube profile. No test needs hardware, the network, Docker or a display server. The Tk window tests need `tkinter` to be importable (`python3-tk` on Debian and Ubuntu) but no display.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#FFD23F", "primaryTextColor": "#0E1116", "primaryBorderColor": "#FF8C1A", "lineColor": "#2196F3", "fontFamily": "monospace"}}}%%
@@ -45,7 +45,7 @@ python -m pytest --cov --cov-report=term-missing
 python -m pytest --cov --cov-report=xml        # writes coverage.xml
 ```
 
-At the time of writing the suite has 364 tests and 92 percent line coverage. The CI job on Python 3.13 uploads `coverage.xml` as an artifact. The lowest covered modules are the Tk window (`devices/fake_display.py`, 62 percent), the input handler (79 percent), the logger and the resource manager (82 percent each) and `stats.py` (83 percent). Everything under `providers/`, `views/`, `utils/` and `rendering.py` is at 92 percent or above.
+Run `python -m pytest --cov --cov-report=term-missing` for the current test count and the per-module coverage. The CI job on Python 3.13 uploads `coverage.xml` as an artifact.
 
 ## Layout
 
@@ -107,17 +107,23 @@ The stills need only Pillow. The hero needs ffmpeg, set through `FFMPEG` or on t
 
 ## SonarQube
 
-The repository carries `sonar-project.properties` with the source and test layout, Python versions 3.11 to 3.13 and the coverage report path. It holds no credentials. The quality bar is zero open issues under a strict profile: the standard Sonar way profile plus every non-deprecated Python rule. Two rules are handled on purpose: S1722 is deactivated because it targets Python 2 and contradicts ruff's UP004, and S930 on `ImageFont.load_default(size)` is marked a false positive because of a stale Pillow stub.
+The repository carries `sonar-project.properties` with the source and test layout, Python versions 3.11 to 3.13 and the coverage report path. It holds no credentials. The target is zero open issues under a strict profile: the standard Sonar way profile plus every non-deprecated Python rule. The profile and its rule settings live on the maintainer's SonarQube server, not in this repository. Two rules are handled on purpose there: S1722 is deactivated because it targets Python 2 and contradicts ruff's UP004, and S930 on `ImageFont.load_default(size)` is marked a false positive because of a stale Pillow stub.
 
-Run a local scan against your own SonarQube server, keeping the token in an environment variable:
+Run a local scan against your own SonarQube server. `sonar-scanner` reads the token from the `SONAR_TOKEN` environment variable, so no token option is passed on the command line. Take the value from a secret store and never write a literal token in a script or a committed file.
 
 ```bash
 python -m pytest --cov --cov-report=xml
-export SONAR_TOKEN=<your-token>            # PowerShell: $env:SONAR_TOKEN = "<your-token>"
-sonar-scanner -Dsonar.host.url=http://localhost:9000 -Dsonar.token="$SONAR_TOKEN"
+export SONAR_TOKEN="<value from your secret store>"
+sonar-scanner -Dsonar.host.url=http://localhost:9000
 ```
 
-Create the strict profile in your server and assign it to the project before scanning. Never put the token in a file that is committed.
+```powershell
+python -m pytest --cov --cov-report=xml
+$env:SONAR_TOKEN = "<value from your secret store>"
+sonar-scanner -Dsonar.host.url=http://localhost:9000
+```
+
+Create the strict profile in your server and assign it to the project before scanning.
 
 ## Not covered by pytest
 

@@ -13,13 +13,13 @@ How a number on the Pi becomes a pixel on the panel: modules, the frame flow, th
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#FFD23F", "primaryTextColor": "#0E1116", "primaryBorderColor": "#FF8C1A", "lineColor": "#2196F3", "fontFamily": "monospace"}}}%%
 flowchart LR
   subgraph Threads[Background threads]
-    M[Metrics poller] --> S1[(MetricsSnapshot)]
-    W[Weather poller] --> S2[(WeatherState)]
-    D[Docker poller] --> S3[(ContainerState)]
+    M[Metrics poller] --> MetricsSnap[(MetricsSnapshot)]
+    W[Weather poller] --> WeatherSnap[(WeatherState)]
+    D[Docker poller] --> ContainerSnap[(ContainerState)]
   end
-  S1 --> SC[Screen.draw reads a snapshot]
-  S2 --> SC
-  S3 --> SC
+  MetricsSnap --> SC[Screen.draw reads a snapshot]
+  WeatherSnap --> SC
+  ContainerSnap --> SC
   SC --> SM[ScreenManager.draw]
   SM --> CF[compose_frame: RGBA to RGB]
   CF --> FC[FrameCache]
@@ -65,7 +65,7 @@ The same `compose_frame` serves the loop, the tests and the screenshot tool, so 
 
 - `draw()` never blocks and never calls a provider that can block. Providers return the latest immutable snapshot under a lock.
 - A screen's `cache_key()` contains every input of `draw()`. Equal keys mean identical frames.
-- The manager's key is `("off",)` while the display is off, `None` while a button press is in progress (the ring may be drawn), otherwise the screen index plus the screen's own key.
+- The manager's key is `("off", None)` while the display is off, `None` while a button press is in progress (the ring may be drawn), otherwise the screen index plus the screen's own key.
 - Drivers also skip identical frames: the ILI9163 compares the packed array with its front buffer, the Tk window compares bytes, and the ESP32 client compares with the last queued frame and resends after 5 seconds as a keepalive.
 
 ## The four screens
