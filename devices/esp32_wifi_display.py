@@ -42,6 +42,7 @@ CODE_INTERNAL_ERROR = 4
 
 # Timeouts and retry configuration
 HANDSHAKE_TIMEOUT = 5.0
+MAX_LINE_BYTES = 4096  # the handshake is a short JSON object, anything longer is not the firmware
 READY_TIMEOUT = 10.0
 ACK_TIMEOUT = 10.0
 IO_TIMEOUT = 10.0  # applies to connect, send and the handshake read, never to the receiver poll
@@ -60,6 +61,8 @@ MIN_RECONNECT_DELAY = 0.5  # floor for the wait after any lost connection or fai
 STABLE_CONNECTION_SECONDS = 5.0  # a connection must last this long before the backoff resets
 
 # Upper bound for joining every thread in close()
+# Time to deliver the final clear frame. With the join below it stays well under Docker's 10 s grace.
+CLOSE_FLUSH_SECONDS = 3.0
 CLOSE_JOIN_SECONDS = 2.0
 
 # Logging throttle
@@ -229,8 +232,8 @@ class ESP32WiFiDisplay(Device):
         self._log_attempt(f"Connecting to ESP32 at {self.host}:{self.port}")
         try:
             sock = self._connector(self.host, self.port, HANDSHAKE_TIMEOUT)
-        except (OSError, ValueError) as error:
-            # A malformed host raises UnicodeError, which is a ValueError
+        except (OSError, ValueError, OverflowError) as error:
+            # A malformed host raises UnicodeError (a ValueError), a port out of range OverflowError
             self._log_attempt(f"Connection failed: {error}", logging.WARNING)
             return False
 
@@ -305,10 +308,27 @@ class ESP32WiFiDisplay(Device):
         return {"width": width, "height": height}
 
     @staticmethod
-    def _read_line(sock: socket.socket, buffer: bytearray) -> str | None:
-        """Read one newline-terminated line, keeping any bytes after it in ``buffer``."""
+    def _read_line(
+        sock: socket.socket,
+        buffer: bytearray,
+        timeout: float = HANDSHAKE_TIMEOUT,
+        max_length: int = MAX_LINE_BYTES,
+    ) -> str | None:
+        """
+        Read one newline-terminated line, keeping any bytes after it in ``buffer``.
+
+        ``timeout`` bounds the whole read, not each receive, so a peer that trickles bytes cannot
+        hold the connection attempt open. A line longer than ``max_length`` bytes is refused.
+        """
+        deadline = time.monotonic() + timeout
         while b"\n" not in buffer:
+            if len(buffer) > max_length:
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
             try:
+                sock.settimeout(remaining)
                 chunk = sock.recv(1024)
             except OSError:
                 return None
@@ -316,6 +336,8 @@ class ESP32WiFiDisplay(Device):
                 return None
             buffer.extend(chunk)
         line, _, rest = bytes(buffer).partition(b"\n")
+        if len(line) > max_length:
+            return None
         buffer[:] = rest
         return line.decode("utf-8", errors="replace").strip()
 
@@ -496,7 +518,8 @@ class ESP32WiFiDisplay(Device):
                 continue
             if response.get("status") in (expected, "error"):
                 return response
-        logger.warning(f"Timeout waiting for {expected}")
+        if not self._closed.is_set():
+            logger.warning(f"Timeout waiting for {expected}")
         return None
 
     def _send_frame(self, conn: _Connection, data: bytes, screen_id: str) -> bool:
@@ -508,6 +531,8 @@ class ESP32WiFiDisplay(Device):
 
             response = self._wait_for_response(conn, "ready", READY_TIMEOUT)
             if response is None:
+                if self._closed.is_set():
+                    return False
                 # Silence leaves the stream in an unknown state: a retry could pair this header
                 # with the next frame's payload, so start over on a fresh connection
                 logger.error("No ready response from ESP32, reconnecting")
@@ -524,6 +549,8 @@ class ESP32WiFiDisplay(Device):
 
             response = self._wait_for_response(conn, "ok", ACK_TIMEOUT)
             if response is None:
+                if self._closed.is_set():
+                    return False
                 logger.error("No completion response from ESP32, reconnecting")
                 self._connection_lost(conn)
                 return False
@@ -598,7 +625,7 @@ class ESP32WiFiDisplay(Device):
     def close(self) -> None:
         """Send what is queued, close the connection and stop every thread."""
         logger.info("Closing ESP32 WiFi Display connection")
-        self.flush()
+        self.flush(CLOSE_FLUSH_SECONDS)
         self.reconnect_indefinitely = False
         self._closed.set()
         with self._cond:

@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import logging
 import socket
 import threading
 import time
@@ -366,6 +367,93 @@ def test_a_malformed_host_does_not_kill_the_supervisor(make_display):
     assert wait_until(lambda: display.connected)
     assert display._supervisor.is_alive()
     assert harness.attempts == 3
+
+
+def test_an_out_of_range_port_does_not_kill_the_supervisor(make_display):
+    harness = Harness()
+    harness.errors = [OverflowError("bind(): port must be 0-65535")]
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    assert display._supervisor.is_alive()
+    assert harness.attempts == 2
+
+
+def test_a_handshake_line_must_arrive_before_the_overall_deadline():
+    client, server = socket.socketpair()
+    stop = threading.Event()
+
+    def trickle():
+        while not stop.is_set():
+            with contextlib.suppress(OSError):
+                server.sendall(b"x")
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=trickle, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    try:
+        assert ESP32WiFiDisplay._read_line(client, bytearray(), timeout=0.3, max_length=10_000_000) is None
+        assert time.monotonic() - started < 2.0
+    finally:
+        stop.set()
+        thread.join(1.0)
+        client.close()
+        server.close()
+
+
+def test_a_handshake_line_has_a_maximum_length():
+    client, server = socket.socketpair()
+    try:
+        server.sendall(b"x" * 500)
+        assert ESP32WiFiDisplay._read_line(client, bytearray(), timeout=2.0, max_length=100) is None
+    finally:
+        client.close()
+        server.close()
+
+
+def test_a_complete_line_is_still_read_and_the_rest_is_kept():
+    client, server = socket.socketpair()
+    try:
+        server.sendall(b'{"a": 1}\nrest')
+        buffer = bytearray()
+        assert ESP32WiFiDisplay._read_line(client, buffer) == '{"a": 1}'
+        assert bytes(buffer) == b"rest"
+    finally:
+        client.close()
+        server.close()
+
+
+def test_a_closed_client_stops_waiting_without_a_timeout_warning(make_display, caplog):
+    harness = Harness(reply=False)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    conn = display._conn
+    display._closed.set()
+    with caplog.at_level(logging.DEBUG):
+        assert display._wait_for_response(conn, "ready", 5.0) is None
+    assert not [r for r in caplog.records if "Timeout" in r.getMessage()]
+
+
+def test_a_frame_interrupted_by_close_does_not_report_a_lost_connection(make_display, caplog):
+    harness = Harness(reply=False)
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    conn = display._conn
+    display._closed.set()
+    with caplog.at_level(logging.DEBUG):
+        assert display._send_frame(conn, b"\x00" * 8, "screen") is False
+    assert display._conn is conn
+    assert not [r for r in caplog.records if "reconnecting" in r.getMessage() or "Timeout" in r.getMessage()]
+
+
+def test_close_gives_the_final_frame_three_seconds(make_display, monkeypatch):
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    waits = []
+    monkeypatch.setattr(display, "flush", lambda timeout=1.0: waits.append(timeout))
+    display.close()
+    assert waits == [3.0]
 
 
 def test_an_unexpected_connector_error_does_not_kill_the_supervisor(make_display):
