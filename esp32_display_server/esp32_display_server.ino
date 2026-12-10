@@ -22,6 +22,7 @@ bool transitionInProgress = false;
 
 // Function declarations
 void onDisplayData(uint16_t* buffer, const char* screenId);
+void onFrameAborted();
 void onConnectionChange(bool connected);
 void showDisconnectedScreen();
 void handleButtonPress();
@@ -43,7 +44,9 @@ void setup() {
 
   // Initialize network
   network.begin();
+  network.setFrameBuffer(display.getBuffer());
   network.onDisplayData = onDisplayData;
+  network.onFrameAborted = onFrameAborted;
   network.onConnectionChange = onConnectionChange;
 
   // Show initial disconnected screen
@@ -198,14 +201,14 @@ bool canChangeState() {
 }
 
 void onDisplayData(uint16_t* buffer, const char* screenId) {
+#if DEBUG_FRAMES
   Serial.print("Received display data for screen: ");
   Serial.println(screenId);
+#endif
 
-  // Copy buffer to display
-  uint16_t* displayBuffer = display.getBuffer();
-  memcpy(displayBuffer, buffer, EXPECTED_PAYLOAD_SIZE);
-
-  // Update display
+  // The payload was received straight into the display buffer, so it only needs sending to the
+  // panel. update() swaps the bytes for the transfer and swaps them back.
+  display.validateBuffer();
   display.update();
 
   // Update state
@@ -219,6 +222,12 @@ void onDisplayData(uint16_t* buffer, const char* screenId) {
     lastStateChange = millis();
     transitionInProgress = false;
   }
+}
+
+void onFrameAborted() {
+  // Part of a frame is in the display buffer. update() is skipped until a full frame or a
+  // full redraw replaces it, so the panel keeps showing the last complete frame.
+  display.invalidateBuffer();
 }
 
 void onConnectionChange(bool connected) {

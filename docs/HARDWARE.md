@@ -149,6 +149,7 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 | `CONNECTION_TIMEOUT` | 30000 ms without data while connected |
 | `DISCONNECTED_TIMEOUT` | 180000 ms disconnected before going idle |
 | `EXPECTED_PAYLOAD_SIZE` | 128 x 128 x 2 = 32768 |
+| `DEBUG_FRAMES` | 0. Set it to 1 to log every frame header, every received frame and every successful response. Connection messages and error responses are always logged |
 
 `config.h` is committed with placeholders for the network name and the password, and with placeholder values for the static address, the gateway, the subnet and the DNS servers. The addresses come from the documentation range 192.0.2.0/24 (RFC 5737) and are not real. Edit it locally and never commit real credentials or your own addresses.
 
@@ -165,6 +166,8 @@ The server is created whenever Wi-Fi is up, including after a reconnect, and the
 5. Open the serial monitor at 115200 baud and press reset. You should see the Wi-Fi connection, the assigned address and `Server started on port 8080`. The panel shows the disconnected screen with that address.
 6. Set `ESP32_HOST` on the Python side to that address.
 
+Reflashing is required to get the faster frame exchange (protocol 2, which also needs the matching Python client). The firmware advertises its protocol version in the handshake, so a device that is not reflashed keeps working with the current client at the old speed, and a reflashed device keeps working with an older client. Reflash whenever you update the repository and want the per-frame round trip, the direct receive into the display buffer, and the quieter serial output.
+
 ### State machine
 
 States are disconnected (the boot state), connected and idle.
@@ -177,7 +180,7 @@ The waiting screen text is English: `Disconnected`, `Waiting for`, `client...`, 
 
 ### Protocol handling
 
-One client at a time, with Nagle's algorithm disabled. The firmware sends the handshake on accept, reads one JSON line per command, and validates `DISPLAY` against the expected payload size. The payload is read with a 5 s timeout. Three consecutive handler failures disconnect the client, and a health check every 5 s drops a dead one. Each frame uses a 32768 byte heap buffer that is freed after the callback. The wire format is described in [ARCHITECTURE.md](ARCHITECTURE.md#the-esp32-protocol).
+One client at a time, with Nagle's algorithm disabled. The firmware sends the handshake on accept, with `"protocol":2`, reads one JSON line per command, and validates `DISPLAY` against the expected payload size. It answers `ready` only to a header that does not announce protocol 2, so a protocol 2 client sends the payload right behind the header. The payload is read with a 5 s timeout. Three consecutive handler failures disconnect the client, and a health check every 5 s drops a dead one. The payload is received straight into the display buffer, with no per-frame allocation or copy: the wire format is little endian RGB565, which is the native order of the ESP32, and `update()` swaps the bytes for the transfer and swaps them back. A payload that does not arrive in full leaves the buffer torn, so the driver marks it invalid and `update()` does nothing until a complete frame or a full redraw replaces it. The panel keeps the last complete frame in the meantime. The wire format is described in [ARCHITECTURE.md](ARCHITECTURE.md#the-esp32-protocol).
 
 ### Differences from the Python driver
 

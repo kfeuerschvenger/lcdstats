@@ -109,6 +109,7 @@ ILI9163Display::ILI9163Display(uint8_t rot) {
   spi = &SPI;
   buffer = new uint16_t[width * height];
   ready = false;
+  bufferValid = true;
 }
 
 ILI9163Display::~ILI9163Display() {
@@ -258,10 +259,11 @@ void ILI9163Display::fillScreen(uint16_t color) {
   for (int i = 0; i < width * height; i++) {
     buffer[i] = color;
   }
+  bufferValid = true;
 }
 
 void ILI9163Display::update() {
-  if (!ready) return;
+  if (!ready || !bufferValid) return;
   
   setWindow(0, 0, width-1, height-1);
   

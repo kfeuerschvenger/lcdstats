@@ -16,7 +16,7 @@ from providers.models import (
     WeatherData,
     WeatherState,
 )
-from rendering import compose_frame
+from rendering import FrameCache, compose_frame
 from views.fourth_screen import FourthScreen
 from views.main_screen import MainScreen
 from views.screen import Screen
@@ -252,11 +252,42 @@ class TestFourthScreen:
         assert len(screen.frames) == 1
         assert screen.cache_key() is not None
 
-    def test_an_animated_gif_is_never_cached(self, context, tmp_path):
+    def test_reads_within_one_gif_frame_share_a_key_and_the_next_frame_changes_it(self, context, tmp_path):
+        path = tmp_path / "anim.gif"
+        self.make_gif(path, [100, 100, 100])
+        screen = FourthScreen(context, gif_path=str(path))
+        first = screen.cache_key()
+        assert first is not None
+        screen.update(0.03)
+        assert screen.cache_key() == first
+        screen.update(0.03)
+        assert screen.cache_key() == first
+        screen.update(0.05)
+        second = screen.cache_key()
+        assert second is not None
+        assert second != first
+
+    def test_the_key_follows_the_gif_durations(self, context, tmp_path):
+        path = tmp_path / "anim.gif"
+        self.make_gif(path, [100, 300])
+        screen = FourthScreen(context, gif_path=str(path))
+        keys = []
+        for _ in range(12):
+            screen.update(0.05)
+            keys.append(screen.cache_key())
+        assert keys[0] != keys[1]
+        assert set(keys[1:7]) == {keys[1]}  # the second frame lasts 300 ms, six loop iterations of 50 ms
+
+    def test_a_cached_animation_composes_once_per_gif_frame(self, context, tmp_path):
         path = tmp_path / "anim.gif"
         self.make_gif(path, [100, 100])
         screen = FourthScreen(context, gif_path=str(path))
-        assert screen.cache_key() is None
+        cache = FrameCache()
+        changed = []
+        for _ in range(8):
+            screen.update(0.05)
+            changed.append(cache.compose(screen, SIZE)[1])
+        assert changed == [True, True, False, True, False, True, False, True]
 
     def test_gif_file_handle_is_released(self, context, tmp_path):
         path = tmp_path / "anim.gif"

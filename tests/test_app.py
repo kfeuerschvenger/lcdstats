@@ -34,15 +34,23 @@ class RecordingDevice(Device):
         self.events.append("close")
 
 
+@pytest.fixture(autouse=True)
+def clean_stop_state():
+    """Start and end every test with no stop request and no pending wake-up."""
+    stats.reset_stop_request()
+    stats.wake.clear()
+    yield
+    stats.reset_stop_request()
+    stats.wake.clear()
+
+
 @pytest.fixture
 def handlers(monkeypatch):
     """Keep the test process's signal handlers and logging untouched, and record what main installs."""
     installed = {}
     monkeypatch.setattr(stats.signal, "signal", lambda sig, handler: installed.__setitem__(sig, handler))
     monkeypatch.setattr(stats.AppLogger, "setup", lambda **kwargs: None)
-    stats.shutdown.clear()
-    yield installed
-    stats.shutdown.clear()
+    return installed
 
 
 def stub_providers(monkeypatch):
@@ -136,7 +144,7 @@ class TestExitCode:
 
         def deliver_sigterm(*args, **kwargs):
             handlers[signal.SIGTERM](signal.SIGTERM, None)
-            assert stats.shutdown.is_set()
+            assert stats.stop_requested()
 
         monkeypatch.setattr(stats, "main_loop", deliver_sigterm)
 
@@ -289,12 +297,6 @@ class TestMainLoop:
         config = load_config(ENV)
         return replace(config, app=replace(config.app, FPS=1000))
 
-    @pytest.fixture(autouse=True)
-    def clean_shutdown_flag(self):
-        stats.shutdown.clear()
-        yield
-        stats.shutdown.clear()
-
     def test_an_unchanged_screen_is_composed_and_sent_once(self, fast_config, monkeypatch):
         monkeypatch.setattr(stats, "RESEND_INTERVAL", 1000.0)
         manager, device = FakeManager(("static",)), RecordingDevice()
@@ -350,3 +352,177 @@ class TestMainLoop:
         stats.main_loop(RecordingDevice(), manager, fast_config, "esp32", tmp_path / "missing" / "heartbeat")
 
         assert manager.updates == 20
+
+
+class FakeClock:
+    """A monotonic clock that only moves when the fake event waits or a test advances it."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeWake:
+    """
+    Stands in for the loop's wake event. ``wait`` advances the clock instead of sleeping.
+
+    ``oversleep`` models the lateness of a real sleep. ``interrupt_on`` lists the 1-based wait
+    numbers that are cut short, with the fraction of the timeout that elapses before the wake.
+    """
+
+    def __init__(self, clock, oversleep=0.0, interrupt_on=None):
+        self.clock = clock
+        self.oversleep = oversleep
+        self.interrupt_on = interrupt_on or {}
+        self.waits = 0
+
+    def wait(self, timeout):
+        self.waits += 1
+        if self.waits in self.interrupt_on:
+            self.clock.now += timeout * self.interrupt_on[self.waits]
+            return True
+        self.clock.now += timeout + self.oversleep
+        return False
+
+    def clear(self):
+        pass
+
+
+class TimedManager(FakeManager):
+    """Records the clock at every update and can stall one frame to model a slow compose."""
+
+    def __init__(self, clock, frames, stall_at=None, stall=0.0):
+        super().__init__(("k",), updates_before_shutdown=frames)
+        self.clock = clock
+        self.times = []
+        self.stall_at = stall_at
+        self.stall = stall
+
+    def update(self, delta):
+        self.times.append(self.clock.now)
+        if self.updates + 1 == self.stall_at:
+            self.clock.now += self.stall
+        super().update(delta)
+
+    def gaps(self):
+        return [later - earlier for earlier, later in zip(self.times, self.times[1:], strict=False)]
+
+
+class TestFramePacing:
+    PERIOD = 1 / 30
+
+    @pytest.fixture
+    def config(self):
+        config = load_config(ENV)
+        return replace(config, app=replace(config.app, FPS=30))
+
+    def run(self, config, manager, clock, wake):
+        stats.main_loop(RecordingDevice(), manager, config, "esp32", clock=clock, wake_event=wake)
+
+    def test_a_late_wake_up_does_not_accumulate_into_drift(self, config):
+        clock = FakeClock()
+        manager = TimedManager(clock, 300)
+
+        self.run(config, manager, clock, FakeWake(clock, oversleep=0.002))
+
+        # Every frame is 2 ms late, but none is later than 2 ms after its own deadline
+        for index, time_of in enumerate(manager.times[1:], start=1):
+            assert time_of - manager.times[0] == pytest.approx(index * self.PERIOD + 0.002, abs=1e-9)
+
+    def test_an_overrun_restarts_the_schedule_instead_of_bursting(self, config):
+        clock = FakeClock()
+        manager = TimedManager(clock, 40, stall_at=10, stall=0.5)
+
+        self.run(config, manager, clock, FakeWake(clock))
+
+        gaps = manager.gaps()
+        assert max(gaps) == pytest.approx(0.5)  # the stalled frame
+        assert min(gaps) == pytest.approx(self.PERIOD, abs=1e-9)  # no frame is shorter than the period
+
+    def test_a_next_screen_request_wakes_the_loop_early(self, config):
+        clock = FakeClock()
+        manager = TimedManager(clock, 12)
+
+        self.run(config, manager, clock, FakeWake(clock, interrupt_on={4: 0.25}))
+
+        gaps = manager.gaps()
+        assert gaps[3] == pytest.approx(self.PERIOD * 0.25)
+        assert gaps[:3] == pytest.approx([self.PERIOD] * 3)
+        assert gaps[4:] == pytest.approx(
+            [self.PERIOD] * len(gaps[4:])
+        )  # the schedule restarts from the early frame
+
+    def test_a_shutdown_is_noticed_by_polling_with_an_injected_event(self):
+        config = load_config(ENV)
+        config = replace(config, app=replace(config.app, FPS=0.2))  # a 5 s period
+        manager = FakeManager(("k",), updates_before_shutdown=1000)
+        timer = threading.Timer(0.1, stats.shutdown.set)
+
+        begin = time.monotonic()
+        timer.start()
+        stats.main_loop(RecordingDevice(), manager, config, "esp32", wake_event=threading.Event())
+        timer.join()
+
+        assert time.monotonic() - begin < 3.0  # a plain sleep would have waited out the 5 s
+        assert manager.updates == 1
+
+    def test_the_signal_handler_takes_no_lock(self):
+        done = threading.Event()
+        # The handler runs on the thread that may hold these locks, so it must not need them
+        with stats.shutdown._cond, stats.wake._cond:
+            worker = threading.Thread(target=lambda: (stats.signal_handler(signal.SIGTERM, None), done.set()))
+            worker.daemon = True
+            worker.start()
+            finished = done.wait(5.0)
+        assert finished
+        assert stats.stop_requested()
+
+    def test_a_signal_is_noticed_within_one_wait_slice(self):
+        stats_clock = FakeClock()
+        waits = []
+
+        class SliceWake(FakeWake):
+            def wait(self, timeout):
+                waits.append(timeout)
+                if len(waits) == 2:
+                    stats.signal_handler(signal.SIGINT, None)
+                return super().wait(timeout)
+
+        pacer = stats.FramePacer(5.0, stats_clock, SliceWake(stats_clock), stats.stop_requested)
+        pacer.next_deadline = stats_clock.now + 5.0
+
+        assert pacer.wait_for_next_frame() is None
+        assert max(waits) <= stats.MAX_WAIT_SLICE
+
+    def test_setting_the_shutdown_flag_sets_the_wake_event(self):
+        stats.wake.clear()
+        stats.shutdown.set()
+        assert stats.wake.is_set()
+        stats.wake.clear()
+
+    def test_the_esp32_next_screen_callback_wakes_the_loop(self, monkeypatch):
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                self.on_request_next_screen = None
+                self.on_request_stop_sending = None
+
+        class Manager:
+            requests = 0
+
+            def request_next_screen(self):
+                self.requests += 1
+
+        monkeypatch.setitem(
+            sys.modules, "devices.esp32_wifi_display", types.SimpleNamespace(ESP32WiFiDisplay=FakeClient)
+        )
+        manager = Manager()
+        stats.wake.clear()
+
+        device = stats.setup_device(load_config(ENV), "esp32", None, manager, "192.0.2.1")  # type: ignore[arg-type]
+        device.on_request_next_screen("screen1")  # type: ignore[attr-defined]
+
+        assert manager.requests == 1
+        assert stats.wake.is_set()
+        stats.wake.clear()

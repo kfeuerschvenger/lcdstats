@@ -10,7 +10,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import FrameType
 
@@ -36,14 +36,49 @@ HEARTBEAT_ENV = "LCDSTATS_HEARTBEAT_FILE"
 
 _heartbeat_warned = False
 
-# Set by the signal handlers and by the window when it is closed
-shutdown = threading.Event()
+# The main loop sleeps on this event between frames. Setting it ends the sleep at once, so a
+# next-screen request from the ESP32 receiver thread or a shutdown does not wait out the frame.
+wake = threading.Event()
+
+
+class ShutdownEvent(threading.Event):
+    """The shutdown flag. Setting it also wakes the main loop."""
+
+    def set(self) -> None:
+        """Raise the flag and end the loop's sleep."""
+        super().set()
+        wake.set()
+
+
+# Set by the window when it is closed
+shutdown = ShutdownEvent()
+
+# Set by the signal handlers. A signal runs on the main thread between two bytecodes, possibly
+# while that thread holds the lock of an event, so the handler may take no lock: it assigns a
+# plain flag, and the pacer notices it within MAX_WAIT_SLICE.
+_signal_received = False
+
+# Longest single wait of the pacer. It bounds how long a signal, which cannot wake an event,
+# goes unnoticed.
+MAX_WAIT_SLICE = 0.25
 
 
 def signal_handler(sig: int, frame: FrameType | None) -> None:
-    """Handle interrupt signals."""
-    logger.info("Interrupt signal received")
-    shutdown.set()
+    """Record an interrupt signal. Lock-free: see ``_signal_received``."""
+    global _signal_received
+    _signal_received = True
+
+
+def stop_requested() -> bool:
+    """True once a signal arrived or the shutdown event was set."""
+    return _signal_received or shutdown.is_set()
+
+
+def reset_stop_request() -> None:
+    """Forget any earlier stop request."""
+    global _signal_received
+    _signal_received = False
+    shutdown.clear()
 
 
 def request_shutdown() -> None:
@@ -126,6 +161,9 @@ def setup_device(
             """Advance to the next screen when the ESP32 asks for it."""
             logger.debug("ESP32 requested next screen (was: %s)", last_screen)
             screen_manager.request_next_screen()
+            # A request raised while a frame is being composed leaves the event set, and the next
+            # wait then returns at once: one extra immediate frame per press at most, harmless.
+            wake.set()
 
         def on_request_stop() -> None:
             """Note that the ESP32 asked to stop receiving frames."""
@@ -157,20 +195,97 @@ def _beat_heartbeat(path: Path | None, now: float, last_beat: float) -> float:
     return last_beat
 
 
+class FramePacer:
+    """
+    Schedules frames on absolute deadlines.
+
+    Each frame is due one period after the previous deadline, so the lateness of a sleep never
+    accumulates into a lower frame rate. A loop more than a period behind restarts its schedule
+    from now instead of running frames back to back. The sleep is an event wait: setting the event
+    (a next-screen request from the ESP32 receiver thread) ends it at once, and the frame that
+    follows serves whatever raised it. The wait is cut into slices of at most ``MAX_WAIT_SLICE``
+    and ``should_stop`` is polled between them, so a stop request that cannot set the event (a
+    signal handler, which must stay lock-free) is noticed within one slice.
+    """
+
+    def __init__(
+        self,
+        period: float,
+        clock: Callable[[], float],
+        wake_up: threading.Event,
+        should_stop: Callable[[], bool],
+    ) -> None:
+        """Start the schedule now, so the first frame is due immediately."""
+        self.period = period
+        self.clock = clock
+        self.wake_up = wake_up
+        self.should_stop = should_stop
+        self.last_frame_time = clock()
+        self.next_deadline = self.last_frame_time
+
+    def wait_for_next_frame(self) -> tuple[float, float] | None:
+        """Sleep until the next frame is due. Returns its time and the delta, or None on shutdown."""
+        woken = False
+        while not woken and not self.should_stop():
+            remaining = self.next_deadline - self.clock()
+            if remaining <= 0:
+                break
+            woken = self.wake_up.wait(min(remaining, MAX_WAIT_SLICE))
+        # Clear before the frame is updated: a request raised from here on is served by this frame
+        self.wake_up.clear()
+        if self.should_stop():
+            return None
+
+        now = self.clock()
+        delta = now - self.last_frame_time
+        self.last_frame_time = now
+        if woken or now - self.next_deadline > self.period:
+            self.next_deadline = now + self.period
+        else:
+            self.next_deadline += self.period
+        return now, delta
+
+
+class FpsLog:
+    """Logs the measured frame rate at debug level every few seconds."""
+
+    INTERVAL = 5.0
+
+    def __init__(self, start: float) -> None:
+        """Start counting at ``start``."""
+        self.started = start
+        self.frames = 0
+
+    def frame(self, now: float) -> None:
+        """Count one frame, and report and restart the count once the interval has passed."""
+        self.frames += 1
+        if now - self.started >= self.INTERVAL:
+            logger.debug("Actual FPS: %.1f", self.frames / (now - self.started))
+            self.frames = 0
+            self.started = now
+
+
 def main_loop(
     device: Device,
     screen_manager: ScreenManager,
     config: Config,
     display_type: str,
     heartbeat_path: Path | None = None,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    wake_event: threading.Event | None = None,
+    should_stop: Callable[[], bool] = stop_requested,
 ) -> None:
-    """Run frames until shutdown is requested or the window closes."""
-    size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
-    frame_duration = 1 / config.app.FPS
+    """
+    Run frames until shutdown is requested or the window closes.
 
-    last_frame_time = time.monotonic()
-    frame_count = 0
-    fps_timer = last_frame_time
+    Pacing is described on ``FramePacer``. ``clock``, ``wake_event`` and ``should_stop`` are
+    injectable for tests.
+    """
+    size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
+    pacer = FramePacer(1 / config.app.FPS, clock, wake if wake_event is None else wake_event, should_stop)
+
+    fps_log = FpsLog(pacer.last_frame_time)
     frame_cache = FrameCache()
     last_sent = float("-inf")
     last_heartbeat = float("-inf")
@@ -178,18 +293,15 @@ def main_loop(
     logger.info("Starting main loop (target FPS: %s)", config.app.FPS)
 
     # An exception propagates to the caller, which logs it once with its traceback.
-    while not shutdown.is_set():
+    while not should_stop():
         if isinstance(device, ClosableDevice) and device.is_closed():
             logger.info("Display window closed")
             break
 
-        elapsed = time.monotonic() - last_frame_time
-        if elapsed < frame_duration:
-            time.sleep(frame_duration - elapsed)
-
-        current_time = time.monotonic()
-        delta_time = current_time - last_frame_time
-        last_frame_time = current_time
+        tick = pacer.wait_for_next_frame()
+        if tick is None:
+            break
+        current_time, delta_time = tick
 
         screen_manager.update(delta_time)
         frame, changed = frame_cache.compose(screen_manager, size)
@@ -207,11 +319,7 @@ def main_loop(
 
         last_heartbeat = _beat_heartbeat(heartbeat_path, current_time, last_heartbeat)
 
-        frame_count += 1
-        if current_time - fps_timer >= 5.0:
-            logger.debug("Actual FPS: %.1f", frame_count / (current_time - fps_timer))
-            frame_count = 0
-            fps_timer = current_time
+        fps_log.frame(current_time)
 
 
 def parse_args(argv: Sequence[str] | None, config: Config) -> argparse.Namespace:
@@ -248,7 +356,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         logger.critical("ESP32 display mode needs a host: set ESP32_HOST or pass --esp32-host")
         sys.exit(1)
 
-    shutdown.clear()
+    reset_stop_request()
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
@@ -285,6 +393,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         logger.info("Device setup complete")
         heartbeat_path = Path(heartbeat_file) if heartbeat_file else None
         main_loop(device, screen_manager, config, display_type, heartbeat_path)
+        # The signal handler cannot log (logging takes locks), so the reason is logged here.
+        if _signal_received:
+            logger.info("Interrupt signal received, shutting down...")
 
     except KeyboardInterrupt:
         logger.info("Keyboard interrupt received, shutting down...")

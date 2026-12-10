@@ -42,6 +42,9 @@ class ScreenManager:
 
         self.progress_indicator = ProgressIndicator(visual)
 
+        # The current screen's pixels, kept while a press is in progress: (key, canvas)
+        self._base: tuple[Hashable, Image.Image] | None = None
+
         logger.info("Screen manager initialized with %s screens", len(screens))
         logger.info("Starting on screen %s", self.current_index + 1)
 
@@ -78,12 +81,34 @@ class ScreenManager:
             )
             return
 
-        self.current_screen.draw(draw, image)
+        self._draw_screen(draw, image)
         self.progress_indicator.draw(
             base_image=image,
             elapsed_time=self.current_press_duration,
             max_time=self._app.LONG_PRESS_THRESHOLD,
         )
+
+    def _draw_screen(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
+        """
+        Draw the current screen, reusing its pixels while a press is in progress.
+
+        A press changes the frame on every iteration (the ring grows), so the whole frame cannot be
+        reused, but the screen underneath does not change. Its pixels are kept from the first frame of
+        the press and pasted back, so only the ring is drawn again. The paste replaces every channel,
+        which makes the result identical to drawing the screen onto the same blank canvas.
+        """
+        screen_key = self.current_screen.cache_key() if self.current_press_duration > 0 else None
+        if screen_key is None:
+            self._base = None
+            self.current_screen.draw(draw, image)
+            return
+
+        key = (self.current_index, screen_key, image.size)
+        if self._base is not None and self._base[0] == key:
+            image.paste(self._base[1], (0, 0))
+            return
+        self.current_screen.draw(draw, image)
+        self._base = (key, image.copy())
 
     def cache_key(self) -> Hashable | None:
         """

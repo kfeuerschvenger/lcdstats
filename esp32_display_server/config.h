@@ -89,6 +89,21 @@
 #define DISCONNECTED_TIMEOUT 180000     // 3 minutes in disconnected = idle
 #define EXPECTED_PAYLOAD_SIZE (SCREEN_WIDTH * SCREEN_HEIGHT * 2)
 
+// Per-frame serial logging: the received header, the "Received display data" line and every
+// successful response. Leave it at 0 for normal use: at 115200 baud each frame would otherwise
+// block the loop for the time it takes to print about 290 bytes, which is up to 25 ms.
+// Connection-level messages and every error response are logged whatever this is set to.
+#ifndef DEBUG_FRAMES
+#define DEBUG_FRAMES 0
+#endif
+
+// Protocol version advertised in the handshake. Version 2 lets the client send the payload right
+// behind the DISPLAY header, with no "ready" reply in between. A client that does not announce
+// version 2 in its header still gets the "ready" reply, so older clients keep working.
+#ifndef FW_PROTOCOL_VERSION
+#define FW_PROTOCOL_VERSION 2
+#endif
+
 // Response codes
 #define CODE_OK 0
 #define CODE_BAD_FORMAT 1

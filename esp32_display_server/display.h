@@ -40,6 +40,7 @@ private:
   SPIClass* spi;
   uint16_t* buffer;
   bool ready;
+  bool bufferValid;
 
 public:
   ILI9163Display(uint8_t rot = 2);
@@ -68,6 +69,12 @@ public:
   uint16_t getWidth() { return width; }
   uint16_t getHeight() { return height; }
   bool isReady() { return ready; }
+
+  // A frame received straight into the buffer that did not arrive in full leaves it torn.
+  // While it is marked invalid update() does nothing, so the panel keeps the last good frame.
+  // fillScreen() overwrites every pixel and makes the buffer valid again.
+  void invalidateBuffer() { bufferValid = false; }
+  void validateBuffer() { bufferValid = true; }
 
 private:
   void setupPins();

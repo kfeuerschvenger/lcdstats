@@ -13,7 +13,9 @@ NetworkManager::NetworkManager() {
   server = nullptr;
   client = nullptr;
   handshakeSent = false;
+  frameBuffer = nullptr;
   onDisplayData = nullptr;
+  onFrameAborted = nullptr;
   onConnectionChange = nullptr;
   lastScreenId = "";
   lastClientCheck = 0;
@@ -278,7 +280,8 @@ void NetworkManager::sendHandshake() {
   doc["height"] = SCREEN_HEIGHT;
   doc["format"] = "RGB565";
   doc["endianness"] = "little";
-  
+  doc["protocol"] = FW_PROTOCOL_VERSION;
+
   String output;
   serializeJson(doc, output);
   client->println(output);
@@ -299,7 +302,10 @@ void NetworkManager::sendResponse(const char* status, int code, const char* mess
   serializeJson(doc, output);
   client->println(output);
   client->flush();
-  Serial.println("Response: " + output);
+  // A successful response goes out for every frame; only errors are logged unless DEBUG_FRAMES is set
+  if (DEBUG_FRAMES || code != CODE_OK) {
+    Serial.println("Response: " + output);
+  }
 }
 
 void NetworkManager::sendCommand(const char* command, const char* extra) {
@@ -324,8 +330,10 @@ bool NetworkManager::readJsonHeader(DynamicJsonDocument& doc) {
   
   if (line.length() == 0) return false;
   
+#if DEBUG_FRAMES
   Serial.println("Received JSON: " + line);
-  
+#endif
+
   DeserializationError error = deserializeJson(doc, line);
   if (error) {
     Serial.print("JSON parse error: ");
@@ -337,10 +345,11 @@ bool NetworkManager::readJsonHeader(DynamicJsonDocument& doc) {
   return true;
 }
 
-bool NetworkManager::readBinaryPayload(uint8_t* buffer, uint32_t length) {
+// ``bytesRead`` reports how many bytes were written into ``buffer``, also when the read fails
+bool NetworkManager::readBinaryPayload(uint8_t* buffer, uint32_t length, uint32_t& bytesRead) {
+  bytesRead = 0;
   if (!client) return false;
-  
-  uint32_t bytesRead = 0;
+
   unsigned long startTime = millis();
   const unsigned long PAYLOAD_TIMEOUT = 5000;  // 5 second timeout
   
@@ -386,38 +395,60 @@ bool NetworkManager::handleClient() {
   if (strcmp(command, "DISPLAY") == 0) {
     uint32_t length = doc["length"];
     const char* screenId = doc["screen_id"];
-    
+
+    // A client that announces protocol 2 sends the payload right behind the header and does not
+    // wait for "ready". An older client omits the field and still gets the reply.
+    int clientProtocol = doc["protocol"] | 1;
+    bool payloadFollows = clientProtocol >= 2;
+
+    // On a header error the payload of a protocol 2 client is already on the wire. It cannot be
+    // told apart from the JSON lines that follow, so the connection is closed after the error.
+    const char* headerError = nullptr;
+    int headerCode = CODE_BAD_FORMAT;
     if (length != EXPECTED_PAYLOAD_SIZE) {
-      sendResponse("error", CODE_BAD_FORMAT, "Invalid payload length");
+      headerError = "Invalid payload length";
+    } else if (!screenId) {
+      headerError = "Missing screen_id";
+    } else if (!frameBuffer) {
+      headerError = "No frame buffer";
+      headerCode = CODE_INTERNAL_ERROR;
+    }
+    if (headerError) {
+      sendResponse("error", headerCode, headerError);
+      if (payloadFollows) {
+        handleClientDisconnect();
+      }
       return false;
     }
-    
-    if (!screenId) {
-      sendResponse("error", CODE_BAD_FORMAT, "Missing screen_id");
-      return false;
+
+    if (!payloadFollows) {
+      sendResponse("ready", CODE_OK, "Waiting for payload");
     }
-    
-    // Send ready response
-    sendResponse("ready", CODE_OK, "Waiting for payload");
-    
-    // Read binary payload
-    uint8_t* payloadBuffer = new uint8_t[length];
-    bool success = readBinaryPayload(payloadBuffer, length);
-    
+
+    // Read the payload straight into the display buffer: the wire format is RGB565, little
+    // endian, which is the native order of the ESP32, so no copy or conversion is needed.
+    // screenId points into doc, which stays alive until this function returns.
+    uint32_t bytesReceived = 0;
+    bool success = readBinaryPayload((uint8_t*)frameBuffer, length, bytesReceived);
+
     if (!success) {
-      delete[] payloadBuffer;
+      // Once a byte has been written the buffer holds part of a frame: keep it off the panel
+      // until a whole one arrives. An abort before the first byte leaves the last frame intact.
+      if (bytesReceived > 0 && onFrameAborted) {
+        onFrameAborted();
+      }
       sendResponse("error", CODE_FRAGMENT_MISSING, "Incomplete payload");
+      // The rest of the payload may still arrive late and would be parsed as JSON lines,
+      // so the stream is out of step whatever the protocol: close it.
+      handleClientDisconnect();
       return false;
     }
-    
-    // Convert to RGB565 and call callback
+
     if (onDisplayData) {
-      uint16_t* rgb565Buffer = (uint16_t*)payloadBuffer;
-      onDisplayData(rgb565Buffer, screenId);
+      onDisplayData(frameBuffer, screenId);
       lastScreenId = String(screenId);
     }
-    
-    delete[] payloadBuffer;
+
     sendResponse("ok", CODE_OK, "displayed", screenId);
     return true;
     
