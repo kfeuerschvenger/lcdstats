@@ -495,3 +495,89 @@ def test_finished_receiver_threads_are_pruned(make_display):
         assert wait_until(lambda expected=expected: len(harness.firmwares) == expected and display.connected)
     # supervisor, sender, the live receiver and at most one that is still winding down
     assert len(display._threads) <= 4
+
+
+@pytest.fixture
+def clock_offset(monkeypatch):
+    """Move time.monotonic forward without waiting."""
+    offset = [0.0]
+    real = time.monotonic
+    monkeypatch.setattr(esp32.time, "monotonic", lambda: real() + offset[0])
+    return offset
+
+
+def messages(caplog):
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_a_send_failure_after_the_verbose_window_still_logs_its_cause(make_display, clock_offset, caplog):
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    display._log_attempt("first attempt")
+    clock_offset[0] += esp32.VERBOSE_LOG_DURATION + 1
+    conn = display._conn
+    conn.sock.close()
+    with caplog.at_level(logging.DEBUG):
+        assert display._send_frame(conn, b"\x00" * 8, "screen") is False
+    assert any(m.startswith("Connection lost during send:") for m in messages(caplog))
+
+
+def test_the_quiet_line_carries_the_last_real_message(make_display, clock_offset, caplog):
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    display._log_attempt("first attempt")
+    clock_offset[0] += esp32.VERBOSE_LOG_DURATION + 1
+    with caplog.at_level(logging.DEBUG):
+        display._log_attempt("suppressed")
+        clock_offset[0] += esp32.QUIET_LOG_INTERVAL
+        display._log_attempt("Connection failed: refused")
+    assert "suppressed" not in messages(caplog)
+    assert "Still attempting to reach the ESP32 (last: Connection failed: refused)" in messages(caplog)
+
+
+def test_a_new_outage_gets_a_fresh_verbose_window(make_display, clock_offset, caplog):
+    harness = Harness()
+    display = make_display(harness)
+    assert wait_until(lambda: display.connected)
+    display._log_attempt("outage one")
+    clock_offset[0] += esp32.VERBOSE_LOG_DURATION + 1
+    with caplog.at_level(logging.DEBUG):
+        display._log_attempt("outage one, quiet")
+        harness.firmwares[0].hang_up()
+        assert wait_until(lambda: len(harness.firmwares) == 2 and display.connected, timeout=5.0)
+        display._log_attempt("outage two")
+    assert "outage one, quiet" not in messages(caplog)
+    assert "outage two" in messages(caplog)
+
+
+def test_a_receiver_started_after_close_began_is_never_left_running(make_display, monkeypatch):
+    original = ESP32WiFiDisplay._register
+
+    def register_then_close(self, sock, handshake):
+        conn = original(self, sock, handshake)
+        self._closed.set()
+        return conn
+
+    monkeypatch.setattr(ESP32WiFiDisplay, "_register", register_then_close)
+    display = make_display(Harness())
+    display._supervisor.join(timeout=3.0)
+    assert not display._supervisor.is_alive()
+    assert not [t for t in display._threads if t.name.startswith("esp32-receiver")]
+    assert display._conn is None
+
+
+def test_the_retry_delay_is_skipped_after_the_last_attempt(make_display, monkeypatch):
+    monkeypatch.setattr(esp32, "RETRY_DELAY", 0.123)
+    display = make_display(Harness())
+    assert wait_until(lambda: display.connected)
+    waits = []
+
+    class RecordingEvent(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    display._closed = RecordingEvent()
+    monkeypatch.setattr(display, "_send_frame", lambda *args: False)
+    assert display._retry_loop(display._conn, b"", "screen") is None
+    assert waits.count(0.123) == esp32.MAX_RETRIES - 1

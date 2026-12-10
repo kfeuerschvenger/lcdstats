@@ -155,8 +155,10 @@ class ESP32WiFiDisplay(Device):
         self._pending: tuple[bytes, str] | None = None
         self._sending = False
 
-        self._started = time.monotonic()
-        self._last_quiet_log = self._started
+        # Throttle for connection attempt logs, shared by the supervisor and the sender threads
+        self._log_lock = threading.Lock()
+        self._window_start: float | None = None
+        self._last_quiet_log = 0.0
 
         logger.info("Initializing ESP32 WiFi Display client for %s:%s", host, port)
         self._supervisor = threading.Thread(target=self._supervise, name="esp32-supervisor", daemon=True)
@@ -201,13 +203,32 @@ class ESP32WiFiDisplay(Device):
             return self._conn is conn
 
     def _log_attempt(self, message: str, level: int = logging.INFO) -> None:
-        """Log connection attempts verbosely at first, then once an hour."""
+        """
+        Log connection attempts verbosely for the first ``VERBOSE_LOG_DURATION`` of an outage, then
+        once an hour with the latest message. The window starts at the first attempt after each
+        successful connection, so every outage is reported in full.
+        """
         now = time.monotonic()
-        if now - self._started < VERBOSE_LOG_DURATION:
+        with self._log_lock:
+            if self._window_start is None:
+                self._window_start = now
+                self._last_quiet_log = now
+            if now - self._window_start < VERBOSE_LOG_DURATION:
+                quiet = None
+            elif now - self._last_quiet_log >= QUIET_LOG_INTERVAL:
+                self._last_quiet_log = now
+                quiet = f"Still attempting to reach the ESP32 (last: {message})"
+            else:
+                return
+        if quiet is None:
             logger.log(level, message)
-        elif now - self._last_quiet_log >= QUIET_LOG_INTERVAL:
-            logger.info("Still attempting to reach the ESP32")
-            self._last_quiet_log = now
+        else:
+            logger.info("%s", quiet)
+
+    def _restart_log_window(self) -> None:
+        """Give the next outage its own verbose window."""
+        with self._log_lock:
+            self._window_start = None
 
     # =========================================================================
     # SUPERVISOR
@@ -260,28 +281,34 @@ class ESP32WiFiDisplay(Device):
     def _connect(self) -> bool:
         """Open a connection, validate the handshake and start its receiver."""
         opened = self._open_socket()
-        if opened is None:
-            return False
-        sock, handshake, buffer = opened
-
-        conn = self._register(sock, handshake)
-        if conn is None:
+        conn = self._register(opened[0], opened[1]) if opened else None
+        if conn is None or opened is None or not self._start_receiver(conn, opened[2]):
             return False
 
+        self.successful_sends = 0
+        self.failed_sends = 0
+        logger.info("Connected: device %sx%s RGB565 little-endian", conn.width, conn.height)
+        return True
+
+    def _start_receiver(self, conn: _Connection, buffer: bytearray) -> bool:
+        """Start the receiver of ``conn``. False, with the connection dropped, when the display is closing."""
         receiver = threading.Thread(
             target=self._receiver_loop,
             args=(conn, buffer),
             name=f"esp32-receiver-{conn.generation}",
             daemon=True,
         )
-        # Receivers of finished connections would otherwise pile up for as long as the client lives
-        self._threads = [t for t in self._threads if t.is_alive()] + [receiver]
-        receiver.start()
-
-        self.successful_sends = 0
-        self.failed_sends = 0
-        logger.info("Connected: device %sx%s RGB565 little-endian", conn.width, conn.height)
-        return True
+        # close() snapshots the threads under the same lock, so a receiver is either listed and
+        # started before the snapshot or never started
+        with self._conn_lock:
+            closing = self._closed.is_set()
+            if not closing:
+                # Receivers of finished connections would otherwise pile up for as long as the client lives
+                self._threads = [t for t in self._threads if t.is_alive()] + [receiver]
+                receiver.start()
+        if closing:
+            self._connection_lost(conn)
+        return not closing
 
     def _open_socket(self) -> tuple[socket.socket, dict[str, Any], bytearray] | None:
         """Connect and read the handshake. The socket is closed again when either step fails."""
@@ -318,6 +345,8 @@ class ESP32WiFiDisplay(Device):
             if self._closed.is_set():
                 sock.close()
                 return None
+            # Reset before the connection becomes visible, so a loss can never log into the old window
+            self._restart_log_window()
             self._generation += 1
             conn = _Connection(sock, self._generation, handshake["width"], handshake["height"])
             self._conn = conn
@@ -543,7 +572,8 @@ class ESP32WiFiDisplay(Device):
             self.failed_sends += 1
             logger.warning("Display send failed, retry %s/%s", attempt, MAX_RETRIES)
             # A close during the pause ends the next iteration at its first check
-            self._closed.wait(RETRY_DELAY)
+            if attempt < MAX_RETRIES:
+                self._closed.wait(RETRY_DELAY)
         return None
 
     @staticmethod
@@ -599,7 +629,8 @@ class ESP32WiFiDisplay(Device):
         try:
             return self._exchange(conn, data, screen_id)
         except OSError as error:
-            self._log_attempt(f"Connection error during send: {error}", logging.WARNING)
+            # Never throttled: it is the only record of why an established link was lost
+            logger.warning("Connection lost during send: %s", error)
             self._connection_lost(conn)
             return False
 
@@ -697,7 +728,8 @@ class ESP32WiFiDisplay(Device):
             self._connection_lost(conn)
 
         deadline = time.monotonic() + CLOSE_JOIN_SECONDS
-        threads = tuple(self._threads)
+        with self._conn_lock:
+            threads = tuple(self._threads)
         for thread in threads:
             if thread is not threading.current_thread():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
