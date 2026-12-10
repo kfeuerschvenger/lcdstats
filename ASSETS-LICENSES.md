@@ -10,8 +10,11 @@ flowchart LR
     B --> E[lineawesome-webfont.ttf: MIT]
     C --> F[Mascot and dance frames]
     C --> G[docs/assets/brand and resources/duck.gif]
+    C --> I[Screenshots and device photos]
     F --> H[MIT, as the repository]
     G --> H
+    I --> H
+    I --> J[Photos: CC BY-SA 4.0]
 ```
 
 ## Third-party fonts
@@ -30,3 +33,5 @@ flowchart LR
 | Marks and lockups (`mark-color.svg`, `mark-mono.svg`, `lockup-light.svg`, `lockup-dark.svg`) | Kevin Feuerschvenger | MIT, as the repository | Original artwork in `docs/assets/brand/`, edited by hand. |
 | Banners and header strips (`banner-light.svg`, `banner-dark.svg`, `header-strip-light.svg`, `header-strip-dark.svg`) | Kevin Feuerschvenger | MIT, as the repository | Original artwork in `docs/assets/brand/`, edited by hand. |
 | Social preview and favicons (`social-preview.png`, `favicon-16.png`, `favicon-32.png`, `favicon-180.png`) | Kevin Feuerschvenger | MIT, as the repository | Original artwork in `docs/assets/brand/`, edited by hand. |
+| Screenshots and hero (`docs/assets/screens/`) | Kevin Feuerschvenger | MIT, as the repository | Rendered from the app with demo data by `tools/showcase`. |
+| Device photos (`docs/assets/photos/device-stats.jpg`, `docs/assets/photos/device-esp32-waiting.jpg`) | Kevin Feuerschvenger | CC BY-SA 4.0, as the enclosure on Thingiverse | Photos of the author's build; IP addresses covered by the mascot. |
