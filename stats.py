@@ -84,6 +84,8 @@ def setup_device(
             height=hardware.SCREEN_HEIGHT,
             rotation=hardware.SCREEN_ROTATE,
             gpio_chip=hardware.GPIO_CHIP,
+            column_offset=hardware.COLUMN_OFFSET,
+            row_offset=hardware.ROW_OFFSET,
         )
 
     if display_type == "window":

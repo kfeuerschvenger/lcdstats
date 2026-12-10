@@ -77,6 +77,7 @@ private:
   void writeCommand(uint8_t cmd);
   void writeData(uint8_t data);
   void writeDataBytes(const uint8_t* data, uint32_t len);
+  static void swapBytes(uint8_t* data, uint32_t size);
 };
 
 #endif

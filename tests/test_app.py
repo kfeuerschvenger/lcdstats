@@ -1,8 +1,10 @@
 """Application entry point: exit codes, shutdown order and the main loop's frame handling."""
 
 import signal
+import sys
 import threading
 import time
+import types
 from dataclasses import replace
 
 import pytest
@@ -169,6 +171,21 @@ class TestEsp32Host:
         config = load_config(ENV)
         with pytest.raises(ValueError, match="ESP32 host"):
             stats.setup_device(config, "esp32", None, None, None)  # type: ignore[arg-type]
+
+    def test_setup_device_forwards_both_panel_offsets_to_the_driver(self, monkeypatch):
+        captured = {}
+
+        class FakeDriver:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        monkeypatch.setitem(sys.modules, "devices.ILI9163", types.SimpleNamespace(ILI9163=FakeDriver))
+        config = load_config({**ENV, "PANEL_COLUMN_OFFSET": "2", "PANEL_ROW_OFFSET": "3"})
+
+        device = stats.setup_device(config, "raspberry", None, None)  # type: ignore[arg-type]
+
+        assert isinstance(device, FakeDriver)
+        assert (captured["column_offset"], captured["row_offset"]) == (2, 3)
 
     def test_setup_device_rejects_an_unknown_display(self):
         config = load_config(ENV)

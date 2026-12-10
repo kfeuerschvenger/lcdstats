@@ -213,6 +213,70 @@ def test_unsupported_rotation_is_rejected(driver):
     assert not FakeGpio.instances
 
 
+def window_writes(spi):
+    """The CASET and PASET commands joined to the parameter write that follows each."""
+    writes = [bytes(w) for w in spi.writes]
+    joined = [writes[i] + writes[i + 1] for i, w in enumerate(writes[:-1]) if w in (b"\x2a", b"\x2b")]
+    return joined[-2:]
+
+
+def test_window_parameters_are_sent_as_data(driver):
+    display = driver.ILI9163()
+    dc = FakeGpio.instances[0]
+    spi = FakeSpi.instances[0]
+    dc.writes.clear()
+    spi.writes.clear()
+    display.set_window()
+    # DC low for CASET, PASET and RAMWR, high for the two parameter blocks.
+    assert dc.writes == [False, True, False, True, False]
+    assert spi.writes[0] == b"\x2a"
+    assert spi.writes[2] == b"\x2b"
+    assert spi.writes[4] == b"\x2c"
+
+
+def test_the_window_has_no_offset_by_default(driver):
+    display = driver.ILI9163()
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    display.set_window()
+    assert window_writes(spi) == [bytes([0x2A, 0, 0, 0, 127]), bytes([0x2B, 0, 0, 0, 127])]
+
+
+def test_the_window_is_shifted_by_the_configured_offsets(driver):
+    display = driver.ILI9163(column_offset=2, row_offset=3)
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    display.set_window()
+    assert window_writes(spi) == [bytes([0x2A, 0, 2, 0, 129]), bytes([0x2B, 0, 3, 0, 130])]
+
+
+def test_the_offsets_carry_into_the_high_byte(driver):
+    display = driver.ILI9163(column_offset=64, row_offset=0)
+    spi = FakeSpi.instances[0]
+    spi.writes.clear()
+    display.set_window(x0=100, x1=200)
+    assert window_writes(spi)[0] == bytes([0x2A, 0, 164, 1, 8])
+
+
+@pytest.mark.parametrize("name", ["column_offset", "row_offset"])
+@pytest.mark.parametrize("value", [-1, 65, True, 2.5, "2", None])
+def test_invalid_offsets_are_rejected(driver, name, value):
+    with pytest.raises(ValueError):
+        driver.ILI9163(**{name: value})
+    assert not FakeGpio.instances
+
+
+def test_the_highest_offsets_and_integral_floats_are_accepted(driver):
+    display = driver.ILI9163(column_offset=64.0, row_offset=64)
+    assert (display.column_offset, display.row_offset) == (64, 64)
+
+
+def test_numpy_integer_offsets_are_accepted(driver):
+    display = driver.ILI9163(column_offset=np.int64(2), row_offset=np.uint8(3))
+    assert (display.column_offset, display.row_offset) == (2, 3)
+    assert type(display.column_offset) is int
+
+
 def test_buffers_have_the_panel_shape(driver):
     display = driver.ILI9163(width=128, height=128)
     assert display.front_buffer.shape == (128, 128)

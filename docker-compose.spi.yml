@@ -19,6 +19,8 @@ services:
   lcdstats:
     environment:
       GPIO_CHIP: ${GPIO_CHIP:-/dev/gpiochip0}
+      PANEL_COLUMN_OFFSET: ${PANEL_COLUMN_OFFSET:-0}
+      PANEL_ROW_OFFSET: ${PANEL_ROW_OFFSET:-0}
     devices:
       - ${GPIO_CHIP:-/dev/gpiochip0}
       - /dev/spidev0.0

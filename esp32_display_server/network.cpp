@@ -4,6 +4,11 @@
 #include "network.h"
 #include <WiFi.h>
 
+// An undefined macro would silently evaluate to 0 in #if; make the default explicit
+#ifndef STATIC_IP_ENABLED
+#define STATIC_IP_ENABLED 0
+#endif
+
 NetworkManager::NetworkManager() {
   server = nullptr;
   client = nullptr;
@@ -13,22 +18,57 @@ NetworkManager::NetworkManager() {
   lastScreenId = "";
   lastClientCheck = 0;
   consecutiveErrors = 0;
+  wifiWasUp = false;
+  linkDownSince = 0;
+  localIPv4 = 0;
+  addressChanged = false;
+  serverBindFailed = false;
+  lastServerAttempt = 0;
 }
 
 NetworkManager::~NetworkManager() {
   disconnect();
-  if (server) {
-    server->end();
-    delete server;
-    server = nullptr;
-  }
+  stopServer();
 }
 
-void NetworkManager::setupWiFi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);  // Enable auto-reconnect
-  
-#ifdef STATIC_IP_ENABLED
+void NetworkManager::startServer() {
+  unsigned long now = millis();
+
+  if (server) {
+    // WiFiServer converts to bool: true only while it is listening
+    if (*server) return;
+    stopServer();
+  }
+
+  // After a failed bind, wait before trying again instead of retrying on every loop pass
+  if (serverBindFailed && now - lastServerAttempt < SERVER_RETRY_INTERVAL) return;
+  lastServerAttempt = now;
+
+  server = new WiFiServer(SERVER_PORT);
+  server->begin();
+  if (!*server) {
+    Serial.println("Server bind failed on port " + String(SERVER_PORT) + ", will retry");
+    serverBindFailed = true;
+    stopServer();
+    return;
+  }
+
+  serverBindFailed = false;
+  server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
+  Serial.println("Server started on port " + String(SERVER_PORT));
+}
+
+void NetworkManager::stopServer() {
+  if (!server) return;
+  server->end();
+  delete server;
+  server = nullptr;
+}
+
+// Applies the static IP configuration. It must run before every WiFi.begin():
+// a disconnect can drop the configuration on newer cores.
+void NetworkManager::applyStaticIPConfig() {
+#if STATIC_IP_ENABLED
   IPAddress staticIP(STATIC_IP_0, STATIC_IP_1, STATIC_IP_2, STATIC_IP_3);
   IPAddress gateway(GATEWAY_IP_0, GATEWAY_IP_1, GATEWAY_IP_2, GATEWAY_IP_3);
   IPAddress subnet(SUBNET_0, SUBNET_1, SUBNET_2, SUBNET_3);
@@ -39,7 +79,14 @@ void NetworkManager::setupWiFi() {
     Serial.println("Failed to configure static IP");
   }
 #endif
-  
+}
+
+void NetworkManager::setupWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);  // Enable auto-reconnect
+
+  applyStaticIPConfig();
+
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("Connecting to WiFi");
   
@@ -52,6 +99,7 @@ void NetworkManager::setupWiFi() {
   
   if (WiFi.status() == WL_CONNECTED) {
     localIP = WiFi.localIP().toString();
+    localIPv4 = (uint32_t)WiFi.localIP();
     Serial.println("\nWiFi Connected!");
     Serial.print("IP Address: ");
     Serial.println(localIP);
@@ -66,24 +114,84 @@ void NetworkManager::setupWiFi() {
 void NetworkManager::begin() {
   setupWiFi();
   
-  if (WiFi.status() == WL_CONNECTED) {
-    server = new WiFiServer(SERVER_PORT);
-    server->begin();
-    server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
-    Serial.println("Server started on port " + String(SERVER_PORT));
+  wifiWasUp = (WiFi.status() == WL_CONNECTED);
+  linkDownSince = millis();
+  if (wifiWasUp) {
+    startServer();
   }
 }
 
-void NetworkManager::update() {
-  // Check WiFi connection
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi disconnected, attempting reconnect...");
-    setupWiFi();
-    return;
-  }
-  
+bool NetworkManager::consumeAddressChanged() {
+  bool changed = addressChanged;
+  addressChanged = false;
+  return changed;
+}
+
+bool NetworkManager::maintainLink() {
   unsigned long now = millis();
-  
+  wl_status_t status = WiFi.status();
+
+  // Wi-Fi link down: drop the client and the server, then let the stack recover
+  if (status != WL_CONNECTED) {
+    if (wifiWasUp) {
+      Serial.println("WiFi disconnected, waiting for reconnect...");
+      wifiWasUp = false;
+      linkDownSince = now;
+      handleClientDisconnect();
+      stopServer();
+
+      // Do not show a stale address: redraw now, and let the next connection raise
+      // the change flag again even if DHCP hands back the same address
+      localIP = "";
+      localIPv4 = 0;
+      addressChanged = true;
+    }
+
+    // setAutoReconnect(true) already retries in the background. Calling
+    // WiFi.reconnect() on a short timer can cancel an attempt in progress
+    // (core 2.x disconnects first), so a manual restart is only a last resort:
+    // the link has been down for WIFI_FORCE_RECONNECT_AFTER and no association
+    // is in progress (WL_IDLE_STATUS means the stack is still connecting). If
+    // the link stays down for WIFI_FORCE_RECONNECT_HARD_CAP the restart is
+    // forced whatever the status.
+    unsigned long downFor = now - linkDownSince;
+    bool waitedLongEnough = downFor >= WIFI_FORCE_RECONNECT_AFTER && status != WL_IDLE_STATUS;
+    if (waitedLongEnough || downFor >= WIFI_FORCE_RECONNECT_HARD_CAP) {
+      linkDownSince = now;
+      Serial.println("WiFi still down, restarting the connection...");
+      WiFi.disconnect();
+      applyStaticIPConfig();
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      WiFi.setAutoReconnect(true);
+    }
+    return false;
+  }
+
+  // Wi-Fi link (re)established: create the server
+  if (!wifiWasUp) {
+    wifiWasUp = true;
+    Serial.println("WiFi reconnected");
+  }
+
+  // Track the address on every pass: DHCP can hand out a new one while the link stays up
+  uint32_t currentIPv4 = (uint32_t)WiFi.localIP();
+  if (currentIPv4 != localIPv4) {
+    localIPv4 = currentIPv4;
+    localIP = WiFi.localIP().toString();
+    addressChanged = true;
+    Serial.println("IP Address: " + localIP);
+  }
+
+  startServer();
+  return true;
+}
+
+void NetworkManager::update() {
+  unsigned long now = millis();
+
+  if (!maintainLink()) return;
+  if (!server) return;
+
   // Periodic client health check (every 5 seconds)
   if (client && (now - lastClientCheck > 5000)) {
     lastClientCheck = now;

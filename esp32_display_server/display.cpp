@@ -267,15 +267,21 @@ void ILI9163Display::update() {
   
   uint8_t* data = (uint8_t*)buffer;
   uint32_t dataSize = width * height * 2;
-  
-  // Byte swap for display
-  for (uint32_t i = 0; i < dataSize; i += 2) {
-    uint8_t temp = data[i];
-    data[i] = data[i+1];
-    data[i+1] = temp;
-  }
-  
+
+  // The panel wants big-endian pixels and the buffer holds native little-endian ones.
+  // Swap for the transfer, then swap back, so the buffer stays in native order and a
+  // later update() or a drawing call on the same buffer never sees swapped bytes.
+  swapBytes(data, dataSize);
   writeDataBytes(data, dataSize);
+  swapBytes(data, dataSize);
+}
+
+void ILI9163Display::swapBytes(uint8_t* data, uint32_t size) {
+  for (uint32_t i = 0; i + 1 < size; i += 2) {
+    uint8_t temp = data[i];
+    data[i] = data[i + 1];
+    data[i + 1] = temp;
+  }
 }
 
 void ILI9163Display::drawPixel(uint16_t x, uint16_t y, uint16_t color) {
