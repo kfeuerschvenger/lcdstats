@@ -4,31 +4,73 @@
 #include "network.h"
 #include <WiFi.h>
 
+// An undefined macro would silently evaluate to 0 in #if; make the default explicit
+#ifndef STATIC_IP_ENABLED
+#define STATIC_IP_ENABLED 0
+#endif
+
 NetworkManager::NetworkManager() {
   server = nullptr;
   client = nullptr;
   handshakeSent = false;
+  frameBuffer = nullptr;
   onDisplayData = nullptr;
+  onFrameAborted = nullptr;
   onConnectionChange = nullptr;
   lastScreenId = "";
   lastClientCheck = 0;
   consecutiveErrors = 0;
+  wifiWasUp = false;
+  linkDownSince = 0;
+  localIPv4 = 0;
+  addressChanged = false;
+  serverBindFailed = false;
+  lastServerAttempt = 0;
 }
 
 NetworkManager::~NetworkManager() {
   disconnect();
-  if (server) {
-    server->end();
-    delete server;
-    server = nullptr;
-  }
+  stopServer();
 }
 
-void NetworkManager::setupWiFi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);  // Enable auto-reconnect
-  
-#ifdef STATIC_IP_ENABLED
+void NetworkManager::startServer() {
+  unsigned long now = millis();
+
+  if (server) {
+    // WiFiServer converts to bool: true only while it is listening
+    if (*server) return;
+    stopServer();
+  }
+
+  // After a failed bind, wait before trying again instead of retrying on every loop pass
+  if (serverBindFailed && now - lastServerAttempt < SERVER_RETRY_INTERVAL) return;
+  lastServerAttempt = now;
+
+  server = new WiFiServer(SERVER_PORT);
+  server->begin();
+  if (!*server) {
+    Serial.println("Server bind failed on port " + String(SERVER_PORT) + ", will retry");
+    serverBindFailed = true;
+    stopServer();
+    return;
+  }
+
+  serverBindFailed = false;
+  server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
+  Serial.println("Server started on port " + String(SERVER_PORT));
+}
+
+void NetworkManager::stopServer() {
+  if (!server) return;
+  server->end();
+  delete server;
+  server = nullptr;
+}
+
+// Applies the static IP configuration. It must run before every WiFi.begin():
+// a disconnect can drop the configuration on newer cores.
+void NetworkManager::applyStaticIPConfig() {
+#if STATIC_IP_ENABLED
   IPAddress staticIP(STATIC_IP_0, STATIC_IP_1, STATIC_IP_2, STATIC_IP_3);
   IPAddress gateway(GATEWAY_IP_0, GATEWAY_IP_1, GATEWAY_IP_2, GATEWAY_IP_3);
   IPAddress subnet(SUBNET_0, SUBNET_1, SUBNET_2, SUBNET_3);
@@ -39,7 +81,14 @@ void NetworkManager::setupWiFi() {
     Serial.println("Failed to configure static IP");
   }
 #endif
-  
+}
+
+void NetworkManager::setupWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);  // Enable auto-reconnect
+
+  applyStaticIPConfig();
+
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("Connecting to WiFi");
   
@@ -52,6 +101,7 @@ void NetworkManager::setupWiFi() {
   
   if (WiFi.status() == WL_CONNECTED) {
     localIP = WiFi.localIP().toString();
+    localIPv4 = (uint32_t)WiFi.localIP();
     Serial.println("\nWiFi Connected!");
     Serial.print("IP Address: ");
     Serial.println(localIP);
@@ -66,24 +116,84 @@ void NetworkManager::setupWiFi() {
 void NetworkManager::begin() {
   setupWiFi();
   
-  if (WiFi.status() == WL_CONNECTED) {
-    server = new WiFiServer(SERVER_PORT);
-    server->begin();
-    server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
-    Serial.println("Server started on port " + String(SERVER_PORT));
+  wifiWasUp = (WiFi.status() == WL_CONNECTED);
+  linkDownSince = millis();
+  if (wifiWasUp) {
+    startServer();
   }
 }
 
-void NetworkManager::update() {
-  // Check WiFi connection
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi disconnected, attempting reconnect...");
-    setupWiFi();
-    return;
-  }
-  
+bool NetworkManager::consumeAddressChanged() {
+  bool changed = addressChanged;
+  addressChanged = false;
+  return changed;
+}
+
+bool NetworkManager::maintainLink() {
   unsigned long now = millis();
-  
+  wl_status_t status = WiFi.status();
+
+  // Wi-Fi link down: drop the client and the server, then let the stack recover
+  if (status != WL_CONNECTED) {
+    if (wifiWasUp) {
+      Serial.println("WiFi disconnected, waiting for reconnect...");
+      wifiWasUp = false;
+      linkDownSince = now;
+      handleClientDisconnect();
+      stopServer();
+
+      // Do not show a stale address: redraw now, and let the next connection raise
+      // the change flag again even if DHCP hands back the same address
+      localIP = "";
+      localIPv4 = 0;
+      addressChanged = true;
+    }
+
+    // setAutoReconnect(true) already retries in the background. Calling
+    // WiFi.reconnect() on a short timer can cancel an attempt in progress
+    // (core 2.x disconnects first), so a manual restart is only a last resort:
+    // the link has been down for WIFI_FORCE_RECONNECT_AFTER and no association
+    // is in progress (WL_IDLE_STATUS means the stack is still connecting). If
+    // the link stays down for WIFI_FORCE_RECONNECT_HARD_CAP the restart is
+    // forced whatever the status.
+    unsigned long downFor = now - linkDownSince;
+    bool waitedLongEnough = downFor >= WIFI_FORCE_RECONNECT_AFTER && status != WL_IDLE_STATUS;
+    if (waitedLongEnough || downFor >= WIFI_FORCE_RECONNECT_HARD_CAP) {
+      linkDownSince = now;
+      Serial.println("WiFi still down, restarting the connection...");
+      WiFi.disconnect();
+      applyStaticIPConfig();
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      WiFi.setAutoReconnect(true);
+    }
+    return false;
+  }
+
+  // Wi-Fi link (re)established: create the server
+  if (!wifiWasUp) {
+    wifiWasUp = true;
+    Serial.println("WiFi reconnected");
+  }
+
+  // Track the address on every pass: DHCP can hand out a new one while the link stays up
+  uint32_t currentIPv4 = (uint32_t)WiFi.localIP();
+  if (currentIPv4 != localIPv4) {
+    localIPv4 = currentIPv4;
+    localIP = WiFi.localIP().toString();
+    addressChanged = true;
+    Serial.println("IP Address: " + localIP);
+  }
+
+  startServer();
+  return true;
+}
+
+void NetworkManager::update() {
+  unsigned long now = millis();
+
+  if (!maintainLink()) return;
+  if (!server) return;
+
   // Periodic client health check (every 5 seconds)
   if (client && (now - lastClientCheck > 5000)) {
     lastClientCheck = now;
@@ -170,7 +280,8 @@ void NetworkManager::sendHandshake() {
   doc["height"] = SCREEN_HEIGHT;
   doc["format"] = "RGB565";
   doc["endianness"] = "little";
-  
+  doc["protocol"] = FW_PROTOCOL_VERSION;
+
   String output;
   serializeJson(doc, output);
   client->println(output);
@@ -191,7 +302,10 @@ void NetworkManager::sendResponse(const char* status, int code, const char* mess
   serializeJson(doc, output);
   client->println(output);
   client->flush();
-  Serial.println("Response: " + output);
+  // A successful response goes out for every frame; only errors are logged unless DEBUG_FRAMES is set
+  if (DEBUG_FRAMES || code != CODE_OK) {
+    Serial.println("Response: " + output);
+  }
 }
 
 void NetworkManager::sendCommand(const char* command, const char* extra) {
@@ -216,8 +330,10 @@ bool NetworkManager::readJsonHeader(DynamicJsonDocument& doc) {
   
   if (line.length() == 0) return false;
   
+#if DEBUG_FRAMES
   Serial.println("Received JSON: " + line);
-  
+#endif
+
   DeserializationError error = deserializeJson(doc, line);
   if (error) {
     Serial.print("JSON parse error: ");
@@ -229,10 +345,11 @@ bool NetworkManager::readJsonHeader(DynamicJsonDocument& doc) {
   return true;
 }
 
-bool NetworkManager::readBinaryPayload(uint8_t* buffer, uint32_t length) {
+// ``bytesRead`` reports how many bytes were written into ``buffer``, also when the read fails
+bool NetworkManager::readBinaryPayload(uint8_t* buffer, uint32_t length, uint32_t& bytesRead) {
+  bytesRead = 0;
   if (!client) return false;
-  
-  uint32_t bytesRead = 0;
+
   unsigned long startTime = millis();
   const unsigned long PAYLOAD_TIMEOUT = 5000;  // 5 second timeout
   
@@ -278,38 +395,60 @@ bool NetworkManager::handleClient() {
   if (strcmp(command, "DISPLAY") == 0) {
     uint32_t length = doc["length"];
     const char* screenId = doc["screen_id"];
-    
+
+    // A client that announces protocol 2 sends the payload right behind the header and does not
+    // wait for "ready". An older client omits the field and still gets the reply.
+    int clientProtocol = doc["protocol"] | 1;
+    bool payloadFollows = clientProtocol >= 2;
+
+    // On a header error the payload of a protocol 2 client is already on the wire. It cannot be
+    // told apart from the JSON lines that follow, so the connection is closed after the error.
+    const char* headerError = nullptr;
+    int headerCode = CODE_BAD_FORMAT;
     if (length != EXPECTED_PAYLOAD_SIZE) {
-      sendResponse("error", CODE_BAD_FORMAT, "Invalid payload length");
+      headerError = "Invalid payload length";
+    } else if (!screenId) {
+      headerError = "Missing screen_id";
+    } else if (!frameBuffer) {
+      headerError = "No frame buffer";
+      headerCode = CODE_INTERNAL_ERROR;
+    }
+    if (headerError) {
+      sendResponse("error", headerCode, headerError);
+      if (payloadFollows) {
+        handleClientDisconnect();
+      }
       return false;
     }
-    
-    if (!screenId) {
-      sendResponse("error", CODE_BAD_FORMAT, "Missing screen_id");
-      return false;
+
+    if (!payloadFollows) {
+      sendResponse("ready", CODE_OK, "Waiting for payload");
     }
-    
-    // Send ready response
-    sendResponse("ready", CODE_OK, "Waiting for payload");
-    
-    // Read binary payload
-    uint8_t* payloadBuffer = new uint8_t[length];
-    bool success = readBinaryPayload(payloadBuffer, length);
-    
+
+    // Read the payload straight into the display buffer: the wire format is RGB565, little
+    // endian, which is the native order of the ESP32, so no copy or conversion is needed.
+    // screenId points into doc, which stays alive until this function returns.
+    uint32_t bytesReceived = 0;
+    bool success = readBinaryPayload((uint8_t*)frameBuffer, length, bytesReceived);
+
     if (!success) {
-      delete[] payloadBuffer;
+      // Once a byte has been written the buffer holds part of a frame: keep it off the panel
+      // until a whole one arrives. An abort before the first byte leaves the last frame intact.
+      if (bytesReceived > 0 && onFrameAborted) {
+        onFrameAborted();
+      }
       sendResponse("error", CODE_FRAGMENT_MISSING, "Incomplete payload");
+      // The rest of the payload may still arrive late and would be parsed as JSON lines,
+      // so the stream is out of step whatever the protocol: close it.
+      handleClientDisconnect();
       return false;
     }
-    
-    // Convert to RGB565 and call callback
+
     if (onDisplayData) {
-      uint16_t* rgb565Buffer = (uint16_t*)payloadBuffer;
-      onDisplayData(rgb565Buffer, screenId);
+      onDisplayData(frameBuffer, screenId);
       lastScreenId = String(screenId);
     }
-    
-    delete[] payloadBuffer;
+
     sendResponse("ok", CODE_OK, "displayed", screenId);
     return true;
     

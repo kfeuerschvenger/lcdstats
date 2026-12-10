@@ -1,100 +1,101 @@
 """
-Fourth screen for displaying animated GIF.
+Fourth screen for displaying an animated GIF.
 """
-from PIL import Image, ImageDraw
-import time
 
-from views.screen import Screen
-from config.config import visual
+from collections.abc import Hashable
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageSequence
+
 from logger import get_logger
+from utils.colors import Color
+from views.screen import Screen, ScreenContext
 
-logger = get_logger('FourthScreen')
+logger = get_logger("FourthScreen")
+
+MIN_FRAME_SECONDS = 0.02
+PLACEHOLDER_BORDER: Color = (70, 70, 70, 255)
+PLACEHOLDER_TEXT: Color = (150, 150, 150, 255)
 
 
 class FourthScreen(Screen):
-    """Fourth screen class for displaying animated GIF."""
-    
-    MILLISECONDS_IN_SECOND = 1000
-    RESIZE_METHOD = Image.NEAREST
+    """
+    Plays an animated GIF full screen.
 
-    def __init__(self, is_raspberry: bool, screen_width: int, screen_height: int):
-        """Initialize the FourthScreen with the given parameters."""
-        super().__init__(is_raspberry, screen_width, screen_height)
+    The file is optional. When it is missing or unreadable the screen shows a simple
+    placeholder and says so once in the log, never once per frame.
+    """
 
-        self.gif_path = visual.GIF_DEFAULT_PATH
+    RESIZE_METHOD = Image.Resampling.NEAREST
 
-        self.frames = []
-        self.durations = []
+    def __init__(self, context: ScreenContext, gif_path: str | None = None) -> None:
+        """Load the animation from ``gif_path``, by default the configured path."""
+        super().__init__(context)
+        self.gif_path = Path(gif_path or self.config.visual.GIF_DEFAULT_PATH)
+
+        self.frames: list[Image.Image] = []
+        self.durations: list[float] = []
         self.current_frame_index = 0
-        self.prev_frame_index = 0
-        self.last_frame_time = time.time()
-        self.draw_position = (0, 0)
+        self._elapsed = 0.0
+        self.font = self.get_font_regular()
+        self.font_small = self.get_font_small()
 
-        logger.info(f"Fourth screen initializing with GIF: {self.gif_path}")
         self.load_gif()
 
     def load_gif(self) -> None:
-        """Load the GIF file and prepare the frames."""
-        try:
-            gif = Image.open(self.gif_path)
-            logger.debug(f"Loading GIF from {self.gif_path}")
-            
-            frame_count = 0
-            while True:
-                try:
-                    frame = gif.copy().convert("RGBA")
-                    resized_frame = frame.resize(
-                        (self.screen_width, self.screen_height),
-                        self.RESIZE_METHOD
-                    )
-                    self.frames.append(resized_frame)
-                    duration_ms = gif.info.get('duration', visual.GIF_DEFAULT_FRAME_DURATION_MS)
-                    duration_s = duration_ms / self.MILLISECONDS_IN_SECOND
-                    self.durations.append(duration_s)
-                    frame_count += 1
-                    gif.seek(gif.tell() + 1)
-                except EOFError:
-                    break
+        """Load the GIF file and prepare the frames. A missing file leaves the placeholder."""
+        if not self.gif_path.is_file():
+            logger.warning("Animation not found at %s, showing a placeholder", self.gif_path)
+            return
 
-            if self.frames:
-                frame_width, frame_height = self.frames[0].size
-                self.draw_position = (
-                    (self.screen_width - frame_width) // 2,
-                    (self.screen_height - frame_height) // 2
-                )
-                logger.info(f"GIF loaded successfully: {frame_count} frames, avg duration {sum(self.durations)/len(self.durations):.2f}s")
-            else:
-                logger.error("No frames loaded from GIF")
-                
-        except FileNotFoundError:
-            logger.error(f"GIF file not found: {self.gif_path}")
-        except Exception as e:
-            logger.error(f"Failed to load GIF: {e}")
+        default_ms = self.config.visual.GIF_DEFAULT_FRAME_DURATION_MS
+        size = (self.screen_width, self.screen_height)
+        try:
+            with Image.open(self.gif_path) as gif:
+                for frame in ImageSequence.Iterator(gif):
+                    self.frames.append(frame.convert("RGBA").resize(size, self.RESIZE_METHOD))
+                    duration_ms = frame.info.get("duration") or default_ms
+                    self.durations.append(max(MIN_FRAME_SECONDS, duration_ms / 1000))
+        except (OSError, SyntaxError, ValueError) as error:
+            logger.warning("Could not read the animation %s: %s, showing a placeholder", self.gif_path, error)
+            self.frames.clear()
+            self.durations.clear()
+            return
+
+        logger.info("Animation loaded: %s frames from %s", len(self.frames), self.gif_path.name)
 
     def update(self, delta: float) -> None:
-        """Update the screen with the given delta time."""
-        if not self.frames:
+        """Advance the animation by ``delta`` seconds, skipping frames if the loop ran slowly."""
+        if len(self.frames) < 2:
             return
-            
-        current_time = time.time()
-        frame_duration = self.durations[self.current_frame_index]
 
-        if current_time - self.last_frame_time >= frame_duration:
-            self.prev_frame_index = self.current_frame_index
+        self._elapsed += delta
+        for _ in range(len(self.frames)):
+            duration = self.durations[self.current_frame_index]
+            if self._elapsed < duration:
+                break
+            self._elapsed -= duration
             self.current_frame_index = (self.current_frame_index + 1) % len(self.frames)
-            self.last_frame_time = current_time
-            logger.debug(f"Frame advanced to {self.current_frame_index}/{len(self.frames)}")
+        else:
+            self._elapsed = 0.0
+
+    def cache_key(self) -> Hashable | None:
+        """The GIF frame on show: a frame lasts several loop iterations and looks the same in each."""
+        if len(self.frames) < 2:
+            return "static"
+        return self.current_frame_index
 
     def draw(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
-        """Draw the fourth screen with the current GIF frame."""
+        """Draw the current GIF frame, or the placeholder."""
         if not self.frames:
-            logger.warning("No frames available to draw")
+            self._draw_placeholder(draw)
             return
-            
-        frame = self.frames[self.current_frame_index]
-        prev_frame = self.frames[self.prev_frame_index]
+        image.paste(self.frames[self.current_frame_index], (0, 0))
 
-        x, y = self.draw_position
-
-        image.paste(prev_frame, (x, y), prev_frame.convert("L"))
-        image.paste(frame, (x, y))
+    def _draw_placeholder(self, draw: ImageDraw.ImageDraw) -> None:
+        """Draw a bordered box with a short message."""
+        self.clear_screen(draw)
+        draw.rectangle((4, 4, self.screen_width - 5, self.screen_height - 5), outline=PLACEHOLDER_BORDER)
+        draw.text((24, 48), "No animation", font=self.font, fill=PLACEHOLDER_TEXT)
+        name = self.truncate_text(self.gif_path.name, self.screen_width - 24, self.font_small)
+        draw.text((12, 68), name, font=self.font_small, fill=PLACEHOLDER_BORDER)

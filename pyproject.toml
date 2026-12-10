@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lcdstats"
+version = "0.2.0"
+description = "System, weather and Docker stats on a 128x128 LCD driven by a Raspberry Pi or an ESP32."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "Pillow>=12.0,<14",
+    "numpy>=2.1,<3",
+    "requests>=2.33.1,<3",
+    "docker>=7.1.0,<8",
+]
+
+[project.optional-dependencies]
+# Hardware drivers, only importable on a Raspberry Pi.
+pi = [
+    "python-periphery>=2.4.1,<3",
+    "spidev>=3.6,<4",
+]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=6",
+    "ruff==0.17.6",
+]
+
+[tool.setuptools]
+packages = ["config", "devices", "providers", "utils", "views"]
+py-modules = ["bootstrap", "input_handler", "logger", "rendering", "resource_manager", "screen_manager", "stats", "weather_data"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+# Deprecations are errors so a Pillow or numpy upgrade cannot break rendering silently.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["."]
+relative_files = true
+omit = ["tests/*", "tools/*", ".venv/*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["esp32_display_server", ".venv", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["config", "devices", "providers", "utils", "views"]

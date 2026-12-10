@@ -51,8 +51,17 @@ docker-compose.override.yml
 # Testing
 .pytest_cache/
 .coverage
+coverage.xml
+.scannerwork/
 htmlcov/
 
 # Environment variables
 .env
-.env.local
+.env.*
+!.env.example
+
+# Local-only files
+.no-telemetry
+docs/private/
+.atl/
+.claude/worktrees/

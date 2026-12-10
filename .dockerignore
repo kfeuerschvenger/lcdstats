@@ -8,9 +8,15 @@ __pycache__/
 dist/
 build/
 
+# Coverage and analysis output
+.coverage
+coverage.xml
+.scannerwork/
+
 # Virtual environments
 stats_env/
 venv/
+.venv/
 env/
 ENV/
 
@@ -29,8 +35,13 @@ Thumbs.db
 .git/
 .gitignore
 
-# Tests
+# Tests and tool caches
 tests/
+.pytest_cache/
+.ruff_cache/
+
+# Local agent configuration
+.claude/
 
 # Documentation
 *.md
@@ -42,3 +53,11 @@ esp32_display_server/
 # Docker
 docker-compose.yml
 Dockerfile
+# Local-only files
+.env
+.env.*
+.no-telemetry
+.atl/
+docs/
+docker-compose.pi.yml
+docker-compose.spi.yml

@@ -3,36 +3,33 @@ services:
     build: .
     container_name: lcdstats
     restart: unless-stopped
-    
-    # Use host network for easy ESP32 communication
+
+    # Host network so the container can reach the ESP32 on the local network
     network_mode: host
-    
-    # OPTION 1: Privileged mode with bind mounts (REAL METRICS)
-    # Uncomment these lines to access host system metrics:
-    # privileged: true
-    # volumes:
-    #   - /sys:/sys:ro
-    #   - /proc:/proc:ro
-    #   - /etc/os-release:/etc/os-release:ro
-    
+
+    # Base configuration: no privileges, simulated data (LCDSTATS_DEMO).
+    # On the Raspberry Pi, add docker-compose.pi.yml for real host metrics:
+    #   docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
     environment:
-      # Display mode: 'window', 'esp32', or 'raspberry'
-      DISPLAY_MODE: esp32
-      
-      # ESP32 IP address (CHANGE THIS to your ESP32's IP)
-      ESP32_HOST: 192.168.0.199
-      
-      # Set to 'true' to use real Raspberry Pi metrics
-      # Only works with privileged mode enabled above
-      IS_RASPBERRY: "false"
-    
-    # Logging configuration
+      # Display mode: 'esp32' or 'raspberry'
+      DISPLAY_MODE: ${DISPLAY_MODE:-esp32}
+
+      # Simulated metrics, weather and containers. Overridden by docker-compose.pi.yml.
+      LCDSTATS_DEMO: "true"
+
+      # Set to false to skip the public IP lookup (ifconfig.me)
+      LCDSTATS_PUBLIC_IP: ${LCDSTATS_PUBLIC_IP:-true}
+
+      # ESP32 address on your network, set it in a local .env file. Only DISPLAY_MODE=esp32
+      # needs it: the application stops at startup with an error when it is empty in that mode.
+      ESP32_HOST: ${ESP32_HOST:-}
+
+      # Weather screen (WeatherAPI.com), optional
+      WEATHER_API_KEY: ${WEATHER_API_KEY:-}
+      WEATHER_LOCATION: ${WEATHER_LOCATION:-}
+
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
-
-# OPTION 2: Alternative with simulated metrics (SAFER, NO PRIVILEGES)
-# This is the default configuration - runs with simulated data
-# Good for testing ESP32 display without system access
