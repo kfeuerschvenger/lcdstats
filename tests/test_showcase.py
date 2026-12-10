@@ -136,8 +136,10 @@ def test_hero_frames_refuse_a_device_that_turns_off(monkeypatch):
     rig = build_rig()
     monkeypatch.setattr(hero.ScreenManager, "update", lambda self, dt: setattr(self, "device_on", False))
 
+    frames = hero_frames(rig, LcdFrame(), (Step(0.5),))
+
     with pytest.raises(ShowcaseError, match="turned off"):
-        next(hero_frames(rig, LcdFrame(), (Step(0.5),)))
+        next(frames)
 
 
 def test_find_ffmpeg_fails_when_it_is_absent(monkeypatch):
@@ -180,8 +182,10 @@ def test_a_failing_mp4_encode_leaves_the_output_directory_untouched(tmp_path, mo
     out_dir.mkdir()
     (out_dir / "hero.gif").write_bytes(b"old")
 
+    rig = build_rig()
+
     with pytest.raises(ShowcaseError, match="boom"):
-        hero.capture_hero(build_rig(), out_dir, "ffmpeg")
+        hero.capture_hero(rig, out_dir, "ffmpeg")
 
     assert [path.name for path in out_dir.iterdir()] == ["hero.gif"]
     assert (out_dir / "hero.gif").read_bytes() == b"old"
@@ -196,8 +200,10 @@ def test_the_staging_names_are_removed_when_the_swap_fails(tmp_path, monkeypatch
     monkeypatch.setattr(hero.os, "replace", fail)
     out_dir = tmp_path / "out"
 
+    rig = build_rig()
+
     with pytest.raises(OSError, match="locked"):
-        hero.capture_hero(build_rig(), out_dir, "ffmpeg")
+        hero.capture_hero(rig, out_dir, "ffmpeg")
 
     assert list(out_dir.iterdir()) == []
 
