@@ -7,20 +7,33 @@ import logging
 import os
 import platform
 import signal
+import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from bootstrap import Providers, build_providers, build_screens
 from config.config import DISPLAY_MODES, Config, is_raspberry_pi, load_config
 from devices.device import ClosableDevice, Device, ScreenTrackingDevice
 from input_handler import InputHandler
 from logger import AppLogger, get_logger
-from rendering import compose_frame
+from rendering import FrameCache
 from screen_manager import ScreenManager
 from views.screen import ScreenContext
 
 logger = get_logger("Main")
+
+# Seconds between two sends of an unchanged frame
+RESEND_INTERVAL = 1.0
+
+# Seconds between two updates of the heartbeat file that the container health check reads
+HEARTBEAT_INTERVAL = 1.0
+
+# Names the file the main loop touches while it is alive. Unset, no heartbeat is written.
+HEARTBEAT_ENV = "LCDSTATS_HEARTBEAT_FILE"
+
+_heartbeat_warned = False
 
 # Set by the signal handlers and by the window when it is closed
 shutdown = threading.Event()
@@ -119,7 +132,24 @@ def setup_device(
     raise ValueError(f"Unsupported display type: {display_type}")
 
 
-def main_loop(device: Device, screen_manager: ScreenManager, config: Config, display_type: str) -> None:
+def touch_heartbeat(path: Path) -> None:
+    """Update the heartbeat file's modification time. A failure is logged once, never raised."""
+    global _heartbeat_warned
+    try:
+        path.touch()
+    except OSError as error:
+        if not _heartbeat_warned:
+            _heartbeat_warned = True
+            logger.warning(f"Cannot write the heartbeat file {path}: {error}")
+
+
+def main_loop(
+    device: Device,
+    screen_manager: ScreenManager,
+    config: Config,
+    display_type: str,
+    heartbeat_path: Path | None = None,
+) -> None:
     """Run frames until shutdown is requested or the window closes."""
     size = (config.hardware.SCREEN_WIDTH, config.hardware.SCREEN_HEIGHT)
     frame_duration = 1 / config.app.FPS
@@ -127,6 +157,9 @@ def main_loop(device: Device, screen_manager: ScreenManager, config: Config, dis
     last_frame_time = time.monotonic()
     frame_count = 0
     fps_timer = last_frame_time
+    frame_cache = FrameCache()
+    last_sent = float("-inf")
+    last_heartbeat = float("-inf")
 
     logger.info(f"Starting main loop (target FPS: {config.app.FPS})")
 
@@ -145,14 +178,22 @@ def main_loop(device: Device, screen_manager: ScreenManager, config: Config, dis
             last_frame_time = current_time
 
             screen_manager.update(delta_time)
-            frame = compose_frame(screen_manager, size)
+            frame, changed = frame_cache.compose(screen_manager, size)
 
             if isinstance(device, ScreenTrackingDevice):
                 device.set_screen_id(f"screen{screen_manager.current_index + 1}")
 
-            device.display(frame)
+            # An unchanged frame is still handed over now and then: the ESP32 firmware drops the
+            # link after 30 s of silence, and a reconnected client has nothing on screen yet.
+            if changed or current_time - last_sent >= RESEND_INTERVAL:
+                device.display(frame)
+                last_sent = current_time
             if display_type == "window":
                 device.update()
+
+            if heartbeat_path is not None and current_time - last_heartbeat >= HEARTBEAT_INTERVAL:
+                touch_heartbeat(heartbeat_path)
+                last_heartbeat = current_time
 
             frame_count += 1
             if current_time - fps_timer >= 5.0:
@@ -194,10 +235,15 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
 
     AppLogger.setup(level=logging.DEBUG if args.debug else logging.INFO, log_file=args.log_file)
 
+    display_type = resolve_display_type(args.display)
+    if display_type == "esp32" and not args.esp32_host:
+        logger.critical("ESP32 display mode needs a host: set ESP32_HOST or pass --esp32-host")
+        sys.exit(1)
+
+    shutdown.clear()
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-    display_type = resolve_display_type(args.display)
     use_gpio = display_type == "raspberry"
 
     logger.info("=" * 50)
@@ -214,6 +260,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     providers: Providers | None = None
     input_handler: InputHandler | None = None
     device: Device | None = None
+    heartbeat_file = (os.environ if env is None else env).get(HEARTBEAT_ENV)
+    exit_code = 0
     try:
         logger.info("Initializing input handler")
         input_handler = InputHandler(config.app, config.hardware, use_gpio=use_gpio)
@@ -227,20 +275,28 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         device = setup_device(config, display_type, input_handler, screen_manager, args.esp32_host)
 
         logger.info("Device setup complete")
-        main_loop(device, screen_manager, config, display_type)
+        heartbeat_path = Path(heartbeat_file) if heartbeat_file else None
+        main_loop(device, screen_manager, config, display_type, heartbeat_path)
 
     except KeyboardInterrupt:
         logger.info("Keyboard interrupt received, shutting down...")
     except Exception as error:
         logger.critical(f"Fatal error: {error}", exc_info=True)
+        exit_code = 1
     finally:
         _shutdown(device, input_handler, providers)
 
+    if exit_code:
+        sys.exit(exit_code)
+
 
 def _shutdown(device: Device | None, input_handler: InputHandler | None, providers: Providers | None) -> None:
-    """Release everything. Each step runs even if an earlier one fails."""
-    if providers:
-        providers.stop()
+    """
+    Release everything. Each step runs even if an earlier one fails.
+
+    The display goes first: Docker sends SIGKILL ten seconds after SIGTERM, and the screen must be
+    blank by then. Providers come last and are only signalled, their threads are daemons.
+    """
     if device:
         logger.info("Cleaning up device")
         try:
@@ -252,7 +308,15 @@ def _shutdown(device: Device | None, input_handler: InputHandler | None, provide
         except Exception:
             logger.exception("Could not close the display")
     if input_handler:
-        input_handler.close()
+        try:
+            input_handler.close()
+        except Exception:
+            logger.exception("Could not close the input handler")
+    if providers:
+        try:
+            providers.stop()
+        except Exception:
+            logger.exception("Could not stop the providers")
 
     logger.info("LCD Stats Display Stopped")
 

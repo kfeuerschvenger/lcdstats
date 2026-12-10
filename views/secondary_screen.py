@@ -2,6 +2,8 @@
 Secondary screen for displaying weather information.
 """
 
+from collections.abc import Hashable
+
 from PIL import Image, ImageDraw
 
 from providers.models import WeatherData, WeatherProvider, WeatherState
@@ -41,6 +43,12 @@ class SecondaryScreen(Screen):
             return
 
         self._draw_weather(draw, state)
+
+    def cache_key(self) -> Hashable:
+        """The weather state plus the countdown text and the loading dots, which move with the clock."""
+        state = self.weather.current()
+        loading = state.data is None and not state.error
+        return (state, self._countdown(state), self._loading_dots() if loading else 0)
 
     def _draw_weather(self, draw: ImageDraw.ImageDraw, state: WeatherState) -> None:
         data: WeatherData = state.data  # type: ignore[assignment]
@@ -117,5 +125,8 @@ class SecondaryScreen(Screen):
     def _draw_loading(self, draw: ImageDraw.ImageDraw) -> None:
         """Draw a loading message with animated dots."""
         draw.text((20, 50), "Loading...", font=self.font, fill=self.DEFAULT_COLOR)
-        dots = int(self.context.clock() * 2) % 4
-        draw.text((20, 70), "Loading" + "." * dots, font=self.font_small, fill=GREY)
+        draw.text((20, 70), "Loading" + "." * self._loading_dots(), font=self.font_small, fill=GREY)
+
+    def _loading_dots(self) -> int:
+        """How many dots follow the loading text, cycling four times every two seconds."""
+        return int(self.context.clock() * 2) % 4

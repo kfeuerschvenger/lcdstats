@@ -3,7 +3,7 @@ Base screen class with shared utilities and resources.
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -55,6 +55,15 @@ class Screen:
 
     def draw(self, draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
         """Draw the screen. This method should be overridden by subclasses."""
+
+    def cache_key(self) -> Hashable | None:
+        """
+        Everything that changes what ``draw`` produces, as a hashable value.
+
+        Two calls returning equal keys mean the two frames are identical, so the last one can
+        be reused. None means the screen cannot say, for example because it animates.
+        """
+        return None
 
     # =============================================================================
     # FONT HELPERS

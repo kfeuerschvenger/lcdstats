@@ -36,12 +36,16 @@ class Providers:
             if start:
                 start()
 
-    def stop(self) -> None:
-        """Stop the background threads of every provider that has them."""
+    def stop(self, timeout: float = 0.25) -> None:
+        """
+        Signal every provider to stop, waiting at most ``timeout`` seconds for each thread.
+
+        The threads are daemons, so one stuck in a network request cannot hold the process up.
+        """
         for provider in self._all():
             stop = getattr(provider, "stop", None)
             if stop:
-                stop()
+                stop(timeout)
 
 
 def build_providers(config: Config) -> Providers:

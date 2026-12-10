@@ -3,6 +3,7 @@ Screen manager for handling screen switching and input.
 """
 
 import threading
+from collections.abc import Hashable
 
 from PIL import Image, ImageDraw
 
@@ -83,6 +84,22 @@ class ScreenManager:
             elapsed_time=self.current_press_duration,
             max_time=self._app.LONG_PRESS_THRESHOLD,
         )
+
+    def cache_key(self) -> Hashable | None:
+        """
+        What the next frame depends on, or None when it must be drawn every time.
+
+        A press in progress may be showing the progress ring, and an animated screen has no key,
+        so neither is ever reused.
+        """
+        if not self.device_on:
+            return ("off",)
+        if self.current_press_duration > 0:
+            return None
+        screen_key = self.current_screen.cache_key()
+        if screen_key is None:
+            return None
+        return (self.current_index, screen_key)
 
     def toggle_device_state(self) -> None:
         """Toggle the device state between on and off."""

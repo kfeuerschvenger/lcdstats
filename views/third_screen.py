@@ -3,6 +3,7 @@ Third screen for displaying Docker containers status.
 """
 
 import math
+from collections.abc import Hashable
 
 from PIL import Image, ImageDraw
 
@@ -65,6 +66,11 @@ class ThirdScreen(Screen):
             draw.text((20, 50), "No containers", font=self.font, fill=GREY)
         else:
             self._draw_container_list(draw, state)
+
+    def cache_key(self) -> Hashable:
+        """The container state and the page on show, the only inputs of ``draw``."""
+        state = self.containers.list()
+        return (state, self._page(len(state.containers))[0])
 
     def _draw_error(self, draw: ImageDraw.ImageDraw, state: ContainerState) -> None:
         """Draw the Docker connection error."""

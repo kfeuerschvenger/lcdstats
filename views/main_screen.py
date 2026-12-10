@@ -2,6 +2,7 @@
 Main screen for displaying system information.
 """
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
@@ -109,6 +110,10 @@ class MainScreen(Screen):
 
         for name in ("local_ip", "public_ip", "uptime", "time"):
             draw.text(self.TEXT_POSITIONS[name], texts[name], font=self.font, fill=self.DEFAULT_COLOR)
+
+    def cache_key(self) -> Hashable:
+        """The metrics snapshot and the clock text, the only inputs of ``draw``."""
+        return (self.metrics.snapshot(), format_timezone_clock(self.context.now()))
 
     @staticmethod
     def _color(value: float | None, colorize) -> Color:
