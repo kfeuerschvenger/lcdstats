@@ -71,29 +71,29 @@ Exit code 1 when `esp32` mode has no host or on a fatal error.
 
 ## Local runs
 
-Desktop window with simulated data (Windows by default, any OS with `LCDSTATS_DEMO=true`):
+Desktop window with simulated data (Windows and macOS by default, any OS with `LCDSTATS_DEMO=true`):
 
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements-windows.txt    # Windows: .venv\Scripts\pip
-.venv/bin/python stats.py --display window           # Windows: .venv\Scripts\python
+LCDSTATS_DEMO=true .venv/bin/python stats.py --display window   # Windows: .venv\Scripts\python stats.py --display window
 ```
 
-`tkinter` ships with the Windows Python. The window is titled `Fake LCD Display`, the space bar is the button and closing the window stops the app. `requirements-windows.txt` has no hardware drivers.
+`tkinter` ships with the Windows Python. On Linux install it from the system packages (`sudo apt install python3-tk` on Debian and Ubuntu) and run on a desktop session. The window is titled `Fake LCD Display`, the space bar is the button and closing the window stops the app. `requirements-windows.txt` is the desktop dependency set for any OS: it has no hardware drivers.
 
 Windows against a real ESP32: `python stats.py --display esp32 --esp32-host <esp32-address>`.
 
 Raspberry Pi or Linux, native:
 
 ```bash
-sudo apt update && sudo apt install -y python3-dev libgpiod-dev libjpeg-dev zlib1g-dev python3-spidev
+sudo apt update && sudo apt install -y python3-venv python3-dev build-essential
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python stats.py --display raspberry
 ```
 
-`requirements.txt` adds `python-periphery` and `spidev` on Linux. Real metrics are the default there. SPI must be enabled and `/dev/spidev0.0` must exist, see [HARDWARE.md](HARDWARE.md).
+The packages are the ones pip needs: `python3-venv` for the virtual environment, and `python3-dev` plus `build-essential` because `spidev` has no prebuilt aarch64 wheel and is compiled during install. Pillow and numpy install from wheels, and `python-periphery` is pure Python, so no image or GPIO libraries are required. `requirements.txt` adds `python-periphery` and `spidev` on Linux. Real metrics are the default there. SPI must be enabled and `/dev/spidev0.0` must exist, see [HARDWARE.md](HARDWARE.md).
 
 Editable install for development: `python -m pip install -e ".[dev]"`. The extras are `pi` (drivers) and `dev` (pytest, pytest-cov, ruff).
 
@@ -131,7 +131,7 @@ docker run -d --name lcdstats --network host -e DISPLAY_MODE=esp32 -e ESP32_HOST
 |---|---|
 | ESP32 display, simulated data | `docker compose up -d` |
 | ESP32 display, real host metrics and containers | `docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d` |
-| SPI display wired to the Pi, real data | `DISPLAY_MODE=raspberry docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d` |
+| SPI display wired to the Pi, real data | `DISPLAY_MODE=raspberry docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d`, with `SPI_GID` and `GPIO_GID` set first (`getent group spi`, `getent group gpio`, third field, or in `.env`). Compose refuses to start without them |
 
 Host networking lets the container reach the ESP32 on the LAN and read the host's `/proc` and `/sys` without privileges. Mounting the Docker socket is equivalent to root on the host: put a read-only socket proxy in front of it if that matters to you.
 

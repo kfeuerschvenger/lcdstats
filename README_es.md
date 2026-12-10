@@ -100,29 +100,42 @@ Los proveedores (métricas, clima, contenedores) corren en sus propios hilos y p
 
 ## Inicio rápido
 
-Necesitas una Pi con Docker y Docker Compose v2, y un ESP32-C3 con el firmware de [`esp32_display_server/`](esp32_display_server/) (ver [HARDWARE.md](docs/HARDWARE.md#esp32-c3-firmware)). Escribe `ESP32_HOST=<esp32-address>` en un archivo `.env` junto a `docker-compose.yml` y luego:
+Elige un camino: una ventana de escritorio sin hardware, un ESP32-C3 por Wi-Fi, o un panel conectado directo a la Pi por SPI. La demo en ventana muestra datos simulados. Los dos caminos con Docker muestran las métricas y los contenedores reales de la Pi porque incluyen `docker-compose.pi.yml`.
+
+### Sin hardware: ventana de escritorio
+
+Datos simulados, nada que cablear. En Linux instala Tk primero (`sudo apt install python3-tk` en Debian y Ubuntu).
 
 ```bash
 git clone https://github.com/kfeuerschvenger/lcdstats.git && cd lcdstats
+python -m venv .venv
+.venv/bin/pip install -r requirements-windows.txt   # Windows: .venv\Scripts\pip
+LCDSTATS_DEMO=true .venv/bin/python stats.py --display window   # Windows: .venv\Scripts\python stats.py --display window
+```
+
+`requirements-windows.txt` es el conjunto de dependencias de escritorio para cualquier sistema operativo: no incluye drivers de hardware. La barra espaciadora es el botón. En Windows y macOS los datos simulados ya son el valor por defecto, así que `LCDSTATS_DEMO=true` es opcional ahí.
+
+### ESP32-C3 por Wi-Fi
+
+Necesitas una Pi con Docker y Docker Compose v2, y un ESP32-C3 con el firmware de [`esp32_display_server/`](esp32_display_server/) (ver [HARDWARE.md](docs/HARDWARE.md#esp32-c3-firmware)). Clona el repositorio y luego escribe `ESP32_HOST=<esp32-address>` en un archivo `.env` junto a `docker-compose.yml`:
+
+```bash
+git clone https://github.com/kfeuerschvenger/lcdstats.git && cd lcdstats
+# crea aquí el .env con ESP32_HOST=<esp32-address>
 docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
 docker compose logs -f
 ```
 
-El archivo base muestra datos simulados. Agregar `docker-compose.pi.yml` cambia a las métricas y contenedores reales de la Pi. Para un panel conectado directo a la Pi, suma `docker-compose.spi.yml` y `DISPLAY_MODE=raspberry`:
+Esto muestra las métricas y los contenedores reales de la Pi. Quita `-f docker-compose.pi.yml` para usar datos simulados.
+
+### Panel conectado a la Pi por SPI
+
+Los mismos requisitos, más SPI habilitado en la Pi. `docker-compose.spi.yml` necesita los ID de grupo del host para `spi` y `gpio` en `SPI_GID` y `GPIO_GID`, y compose se niega a arrancar sin ellos. Léelos con `getent group spi` y `getent group gpio` (el tercer campo), o ponlos en `.env`:
 
 ```bash
+export SPI_GID=$(getent group spi | cut -d: -f3) GPIO_GID=$(getent group gpio | cut -d: -f3)
 DISPLAY_MODE=raspberry docker compose -f docker-compose.yml -f docker-compose.pi.yml -f docker-compose.spi.yml up -d
 ```
-
-¿Sin hardware? Ejecútalo en una ventana con datos simulados:
-
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements-windows.txt   # Windows: .venv\Scripts\pip
-.venv/bin/python stats.py --display window          # Windows: .venv\Scripts\python
-```
-
-La barra espaciadora es el botón. En Linux agrega `LCDSTATS_DEMO=true` para usar datos simulados en lugar de las métricas reales del equipo.
 
 > [!TIP]
 > Los ID de grupo, la clave del clima, el chip GPIO y el resto de los ajustes están en [ENVIRONMENT.md](docs/ENVIRONMENT.md).
