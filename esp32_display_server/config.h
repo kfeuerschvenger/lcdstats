@@ -66,8 +66,13 @@
 #define SECONDARY_DNS_2 2
 #define SECONDARY_DNS_3 2
 
-// Minimum time between Wi-Fi reconnect attempts, in milliseconds
-#define WIFI_RECONNECT_INTERVAL 10000
+// Time the link must stay down before the connection is restarted by hand, in
+// milliseconds. Until then the built-in auto-reconnect is left alone, because
+// forcing a reconnect can cancel an attempt that is already in progress.
+#define WIFI_FORCE_RECONNECT_AFTER 30000
+
+// Delay before retrying a failed server bind, in milliseconds
+#define SERVER_RETRY_INTERVAL 5000
 
 // ============================================================================
 // TIMING & PROTOCOL SETTINGS (usually don't need to change)

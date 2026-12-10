@@ -26,7 +26,13 @@ private:
 
   // Wi-Fi link tracking, used to recreate the server after a reconnect
   bool wifiWasUp;
-  unsigned long lastReconnectAttempt;
+  unsigned long linkDownSince;
+  uint32_t localIPv4;
+  bool addressChanged;
+
+  // Listening socket tracking, used to retry a failed bind
+  bool serverBindFailed;
+  unsigned long lastServerAttempt;
 
   void handleClientDisconnect();
   void startServer();
@@ -38,6 +44,13 @@ public:
   
   void begin();
   void update();
+
+  // Link upkeep only: handles drops, reconnects, the server and the address.
+  // Safe to call in every state, including idle. Returns true while Wi-Fi is up.
+  bool maintainLink();
+
+  // True once after the local address changed, then false until it changes again
+  bool consumeAddressChanged();
   void disconnect();
   
   bool hasClient() const;

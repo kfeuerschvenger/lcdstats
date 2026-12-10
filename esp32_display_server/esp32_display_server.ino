@@ -90,6 +90,9 @@ void loop() {
 void handleIdleState() {
   // Display off, minimal power
   // Button press will wake up
+  // Keep the Wi-Fi link and the server healthy so waking finds them ready
+  network.maintainLink();
+
   if (input.wasShortPress() || input.wasLongPress()) {
     if (canChangeState()) {
       Serial.println("Waking from IDLE");
@@ -107,9 +110,10 @@ void handleDisconnectedState() {
   // Update network to listen for clients
   network.update();
 
-  // Periodically refresh the disconnected screen to update uptime
+  // Refresh the disconnected screen for the uptime, and at once when the address changes
   unsigned long now = millis();
-  if (now - lastScreenUpdate >= SCREEN_UPDATE_INTERVAL) {
+  bool addressChanged = network.consumeAddressChanged();
+  if (addressChanged || now - lastScreenUpdate >= SCREEN_UPDATE_INTERVAL) {
     showDisconnectedScreen();
     lastScreenUpdate = now;
   }

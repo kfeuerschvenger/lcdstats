@@ -105,7 +105,7 @@ After the sequence the constructor waits 0.5 s and clears the panel to black.
 
 ### Window offsets
 
-Many 1.44 inch 128x128 ILI9163 modules have a controller whose RAM is larger than the glass (132x162), so the visible area starts a few pixels in. The firmware was calibrated on such a module and adds a column offset of 2 and a row offset of 3. The Python driver defaults to 0 and 0, which is the behaviour it always had. Which value is right depends on the module, not on the host. Symptoms of a wrong offset are a bright line or noise on one edge and the picture shifted by a few pixels. If the `grid` demo shows that, set `PANEL_COLUMN_OFFSET=2` and `PANEL_ROW_OFFSET=3` and run it again. The offsets are not verified on the Pi path yet, see the [roadmap](ROADMAP.md#hardware-validation).
+Many 1.44 inch 128x128 ILI9163 modules have a controller whose RAM is larger than the glass (132x162), so the visible area starts a few pixels in. The firmware was calibrated on such a module and adds a column offset of 2 and a row offset of 3. The Python driver defaults to 0 and 0, which is the behaviour it always had. Which value is right depends on the module, not on the host. Symptoms of a wrong offset are a bright line or noise on one edge and the picture shifted by a few pixels. If the `grid` demo shows that, set `PANEL_COLUMN_OFFSET=2` and `PANEL_ROW_OFFSET=3` and run it again. The driver rejects values outside 0 to 64 and anything that is not a whole number, the same range as the settings. The offsets apply in the panel's native orientation and are meant for rotation 0: at 90 and 270 the MV bit of MADCTL swaps the axes, so a column offset then moves the picture along the other axis. The offsets are not verified on the Pi path yet, see the [roadmap](ROADMAP.md#hardware-validation).
 
 To check orientation and offsets on real hardware, stop the app and run `python -m tools.hardware_demo grid` on the Pi. The tool is described in [TESTING.md](TESTING.md#manual-hardware-demos).
 
@@ -154,7 +154,7 @@ The sketch in [`esp32_display_server/`](../esp32_display_server/) is an Arduino 
 
 `STATIC_IP_ENABLED` is 0 by default, so the firmware asks the router for an address with DHCP. It is tested by value: set it to 1 to use the static address instead. For a static setup, replace the address (`STATIC_IP_0` to `STATIC_IP_3`), the gateway (`GATEWAY_IP_*`), the subnet (`SUBNET_*`) and the DNS servers (`PRIMARY_DNS_*` and `SECONDARY_DNS_*`) with values valid for your network.
 
-The server is created whenever Wi-Fi is up, including after a reconnect. If the link drops, the firmware closes the client and the server, retries every `WIFI_RECONNECT_INTERVAL` (10 s) without blocking the loop, and starts the server again once the link is back. The address is read again after a reconnect, so with DHCP the screen shows the new one.
+The server is created whenever Wi-Fi is up, including after a reconnect, and the link is maintained in every state, idle included. If the link drops, the firmware closes the client and the server and relies on the built-in auto-reconnect without blocking the loop. Only when the link has been down for `WIFI_FORCE_RECONNECT_AFTER` (30 s) and no association is in progress does it restart the connection by hand, because forcing a reconnect on a short timer can cancel an attempt that is already running. A failed server bind is retried every `SERVER_RETRY_INTERVAL` (5 s). The address is checked on every pass, and when it changes with DHCP the disconnected screen is redrawn at once with the new one.
 
 ### Flashing
 
@@ -171,7 +171,7 @@ States are disconnected (the boot state), connected and idle.
 
 - **Disconnected**: accepts clients, redraws the waiting screen with address and uptime every 60 s. A long press goes to idle with a black screen, a short press does nothing.
 - **Connected**: entered on the first valid `DISPLAY` payload. No client, or 30 s without data, goes back to disconnected. A short press sends `REQUEST_NEXT_SCREEN`. A long press sends `REQUEST_STOP_SENDING`, disconnects the client, blanks the screen and goes idle. While the button is held the progress ring is drawn.
-- **Idle**: does not accept clients. Any press goes to disconnected. After three minutes in disconnected the firmware goes idle on its own without clearing the screen.
+- **Idle**: does not accept clients but keeps the Wi-Fi link and the server alive. Any press goes to disconnected. After three minutes in disconnected the firmware goes idle on its own without clearing the screen.
 
 The waiting screen text is English: `Disconnected`, `Waiting for`, `client...`, the address, and the uptime.
 

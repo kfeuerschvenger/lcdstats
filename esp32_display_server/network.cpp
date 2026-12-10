@@ -4,6 +4,11 @@
 #include "network.h"
 #include <WiFi.h>
 
+// An undefined macro would silently evaluate to 0 in #if; make the default explicit
+#ifndef STATIC_IP_ENABLED
+#define STATIC_IP_ENABLED 0
+#endif
+
 NetworkManager::NetworkManager() {
   server = nullptr;
   client = nullptr;
@@ -14,7 +19,11 @@ NetworkManager::NetworkManager() {
   lastClientCheck = 0;
   consecutiveErrors = 0;
   wifiWasUp = false;
-  lastReconnectAttempt = 0;
+  linkDownSince = 0;
+  localIPv4 = 0;
+  addressChanged = false;
+  serverBindFailed = false;
+  lastServerAttempt = 0;
 }
 
 NetworkManager::~NetworkManager() {
@@ -23,9 +32,28 @@ NetworkManager::~NetworkManager() {
 }
 
 void NetworkManager::startServer() {
-  if (server) return;
+  unsigned long now = millis();
+
+  if (server) {
+    // WiFiServer converts to bool: true only while it is listening
+    if (*server) return;
+    stopServer();
+  }
+
+  // After a failed bind, wait before trying again instead of retrying on every loop pass
+  if (serverBindFailed && now - lastServerAttempt < SERVER_RETRY_INTERVAL) return;
+  lastServerAttempt = now;
+
   server = new WiFiServer(SERVER_PORT);
   server->begin();
+  if (!*server) {
+    Serial.println("Server bind failed on port " + String(SERVER_PORT) + ", will retry");
+    serverBindFailed = true;
+    stopServer();
+    return;
+  }
+
+  serverBindFailed = false;
   server->setNoDelay(true);  // Disable Nagle's algorithm for lower latency
   Serial.println("Server started on port " + String(SERVER_PORT));
 }
@@ -65,6 +93,7 @@ void NetworkManager::setupWiFi() {
   
   if (WiFi.status() == WL_CONNECTED) {
     localIP = WiFi.localIP().toString();
+    localIPv4 = (uint32_t)WiFi.localIP();
     Serial.println("\nWiFi Connected!");
     Serial.print("IP Address: ");
     Serial.println(localIP);
@@ -80,39 +109,72 @@ void NetworkManager::begin() {
   setupWiFi();
   
   wifiWasUp = (WiFi.status() == WL_CONNECTED);
+  linkDownSince = millis();
   if (wifiWasUp) {
     startServer();
   }
 }
 
-void NetworkManager::update() {
-  unsigned long now = millis();
+bool NetworkManager::consumeAddressChanged() {
+  bool changed = addressChanged;
+  addressChanged = false;
+  return changed;
+}
 
-  // Wi-Fi link down: drop the client and the server, then retry without blocking
-  if (WiFi.status() != WL_CONNECTED) {
+bool NetworkManager::maintainLink() {
+  unsigned long now = millis();
+  wl_status_t status = WiFi.status();
+
+  // Wi-Fi link down: drop the client and the server, then let the stack recover
+  if (status != WL_CONNECTED) {
     if (wifiWasUp) {
       Serial.println("WiFi disconnected, waiting for reconnect...");
       wifiWasUp = false;
+      linkDownSince = now;
       handleClientDisconnect();
       stopServer();
     }
-    if (now - lastReconnectAttempt >= WIFI_RECONNECT_INTERVAL) {
-      lastReconnectAttempt = now;
-      Serial.println("Retrying WiFi connection...");
-      WiFi.reconnect();
+
+    // setAutoReconnect(true) already retries in the background. Calling
+    // WiFi.reconnect() on a short timer can cancel an attempt in progress
+    // (core 2.x disconnects first), so a manual restart is only a last resort:
+    // the link has been down for WIFI_FORCE_RECONNECT_AFTER and no association
+    // is in progress (WL_IDLE_STATUS means the stack is still connecting).
+    if (status != WL_IDLE_STATUS && now - linkDownSince >= WIFI_FORCE_RECONNECT_AFTER) {
+      linkDownSince = now;
+      Serial.println("WiFi still down, restarting the connection...");
+      WiFi.disconnect();
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      WiFi.setAutoReconnect(true);
     }
-    return;
+    return false;
   }
 
-  // Wi-Fi link (re)established: refresh the address and create the server
+  // Wi-Fi link (re)established: create the server
   if (!wifiWasUp) {
     wifiWasUp = true;
-    localIP = WiFi.localIP().toString();
-    Serial.println("WiFi reconnected, IP Address: " + localIP);
+    Serial.println("WiFi reconnected");
   }
+
+  // Track the address on every pass: DHCP can hand out a new one while the link stays up
+  uint32_t currentIPv4 = (uint32_t)WiFi.localIP();
+  if (currentIPv4 != localIPv4) {
+    localIPv4 = currentIPv4;
+    localIP = WiFi.localIP().toString();
+    addressChanged = true;
+    Serial.println("IP Address: " + localIP);
+  }
+
   startServer();
+  return true;
+}
+
+void NetworkManager::update() {
+  unsigned long now = millis();
+
+  if (!maintainLink()) return;
   if (!server) return;
-  
+
   // Periodic client health check (every 5 seconds)
   if (client && (now - lastClientCheck > 5000)) {
     lastClientCheck = now;
