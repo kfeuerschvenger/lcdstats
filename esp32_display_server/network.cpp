@@ -438,6 +438,9 @@ bool NetworkManager::handleClient() {
         onFrameAborted();
       }
       sendResponse("error", CODE_FRAGMENT_MISSING, "Incomplete payload");
+      // The rest of the payload may still arrive late and would be parsed as JSON lines,
+      // so the stream is out of step whatever the protocol: close it.
+      handleClientDisconnect();
       return false;
     }
 

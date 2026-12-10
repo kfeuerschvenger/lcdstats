@@ -393,6 +393,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         logger.info("Device setup complete")
         heartbeat_path = Path(heartbeat_file) if heartbeat_file else None
         main_loop(device, screen_manager, config, display_type, heartbeat_path)
+        # The signal handler cannot log (logging takes locks), so the reason is logged here.
+        if _signal_received:
+            logger.info("Interrupt signal received, shutting down...")
 
     except KeyboardInterrupt:
         logger.info("Keyboard interrupt received, shutting down...")

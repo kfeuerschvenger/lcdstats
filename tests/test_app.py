@@ -454,7 +454,7 @@ class TestFramePacing:
             [self.PERIOD] * len(gaps[4:])
         )  # the schedule restarts from the early frame
 
-    def test_a_shutdown_ends_the_sleep_of_an_injected_event(self):
+    def test_a_shutdown_is_noticed_by_polling_with_an_injected_event(self):
         config = load_config(ENV)
         config = replace(config, app=replace(config.app, FPS=0.2))  # a 5 s period
         manager = FakeManager(("k",), updates_before_shutdown=1000)
