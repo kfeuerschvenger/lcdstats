@@ -86,7 +86,7 @@ class ResourceManager(object):
                 logger.warning(
                     "Could not load font %s size %s: %s, using the default font", path, size, error
                 )
-                self._fonts[key] = ImageFont.load_default(size=size)
+                self._fonts[key] = ImageFont.load_default(size)
 
         return self._fonts[key]
 

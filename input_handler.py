@@ -68,6 +68,7 @@ class InputHandler(object):
             gpio = GPIO(self._hardware.GPIO_CHIP, self._hardware.BUTTON_PIN, "in", bias="pull_up")
 
             def read_active_low() -> bool:
+                """Report the button as down while the pulled-up line is low."""
                 return not gpio.read()
 
             self._gpio = gpio

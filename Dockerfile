@@ -24,14 +24,15 @@ RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt
 
 # Only what the application imports, so nothing else in the build context reaches the image.
-COPY --chown=lcdstats:lcdstats stats.py bootstrap.py input_handler.py logger.py rendering.py resource_manager.py screen_manager.py weather_data.py ./
-COPY --chown=lcdstats:lcdstats config/ ./config/
-COPY --chown=lcdstats:lcdstats devices/ ./devices/
-COPY --chown=lcdstats:lcdstats providers/ ./providers/
-COPY --chown=lcdstats:lcdstats utils/ ./utils/
-COPY --chown=lcdstats:lcdstats views/ ./views/
-COPY --chown=lcdstats:lcdstats fonts/ ./fonts/
-COPY --chown=lcdstats:lcdstats tools/ ./tools/
+# The files stay owned by root: the application only reads them, so the unprivileged user cannot modify them.
+COPY stats.py bootstrap.py input_handler.py logger.py rendering.py resource_manager.py screen_manager.py weather_data.py ./
+COPY config/ ./config/
+COPY devices/ ./devices/
+COPY providers/ ./providers/
+COPY utils/ ./utils/
+COPY views/ ./views/
+COPY fonts/ ./fonts/
+COPY tools/ ./tools/
 
 USER lcdstats
 

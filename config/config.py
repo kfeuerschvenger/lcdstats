@@ -209,13 +209,14 @@ def _text(env: Mapping[str, str], key: str, default: str) -> str:
 
 def _invalid_reason(value: _Number, minimum: _Number | None, maximum: _Number | None) -> str | None:
     """Return why a parsed number is rejected, or None when it is acceptable."""
+    reason = None
     if not math.isfinite(value):
-        return "is not a finite number"
-    if minimum is not None and value < minimum:
-        return f"is below {minimum}"
-    if maximum is not None and value > maximum:
-        return f"is above {maximum}"
-    return None
+        reason = "is not a finite number"
+    elif minimum is not None and value < minimum:
+        reason = f"is below {minimum}"
+    elif maximum is not None and value > maximum:
+        reason = f"is above {maximum}"
+    return reason
 
 
 def _number(
