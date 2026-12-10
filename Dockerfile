@@ -5,7 +5,7 @@
 FROM python:3.11-slim-bookworm AS builder
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -32,6 +32,7 @@ COPY providers/ ./providers/
 COPY utils/ ./utils/
 COPY views/ ./views/
 COPY fonts/ ./fonts/
+COPY resources/ ./resources/
 COPY tools/ ./tools/
 
 USER lcdstats
